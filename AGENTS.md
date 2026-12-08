@@ -1,0 +1,100 @@
+# AGENTS.md: a guide to this codebase
+
+This is for anyone, human or coding agent, about to change Polar Plot. It covers where things are, how they fit together, and what will catch you out. The [README](README.md) is for users; [docs/design.md](docs/design.md) has the longer reasoning behind the hub.
+
+## The machine, in one paragraph
+
+A pen holder (the **gondola**) hangs on two belts. Each belt goes up to a stepper motor in a top corner of a board: **motor A is always the left one and B the right**. Wind a belt in and the pen moves towards that motor; let it out and gravity pulls the pen away. Every point on the board corresponds to one pair of belt lengths, so drawing means turning "go to x, y" into "make belt A this long and belt B that long", many times a second, with both motors finishing together. A small servo pushes the pen onto the board or lifts it off.
+
+## The three programs
+
+```
+ web app (browser) ──HTTP/WebSocket──►  hub (Python, on a PC)  ──TCP 2323, one line at a time──►  firmware (ESP32-C3)
+```
+
+1. **`firmware/`: the plotter's brain.** MicroPython on an ESP32-C3. It knows belt lengths, steps, the servo and Wi-Fi. It does no image processing at all.
+2. **`hub/`: the always-on helper.** A FastAPI service. It owns the plotter connection, stores jobs, turns pictures, PDFs and drawings into G-code, streams jobs to the plotter, and pretends to be a network printer.
+3. **`web/`: the face.** Svelte 5. It only talks to the hub, never to the plotter.
+
+The hub is the plotter's **only** client. Nothing else should hold the TCP connection while the hub is running.
+
+## Where things are
+
+| You want to change… | Look in |
+|---|---|
+| Pins, currents, microstepping, speeds, motor directions, geometry | `firmware/agent.py`, the constants at the top |
+| How a command is handled on the plotter | `firmware/server.py` `command()`; low-level machine commands are in `agent.py` `Agent.do()` |
+| Motion planning (look-ahead, ramps, step pulses) | `server.py` (queue and planner), `agent.py` `Plotter.move()` (pulses) |
+| Over-the-air updates and rollback | `server.py` `firmware()`, `fwsafe.py`, and on the hub side `hub/firmware.py` |
+| Belt-stop homing (experimental) | `firmware/homing.py`, loaded only when `HOME` is sent |
+| Pictures → lines | `img2gcode.py` (the algorithms), `hub/pipeline.py` (jobs, pens, colours) |
+| Shapes and lettering | `hub/drawing.py`, fonts in `hub/fonts/` |
+| PDFs and the network printer | `hub/documents.py`, `hub/printer.py`, `hub/print_job.py` |
+| G-code from elsewhere | `hub/gcode.py` (rewrites any G-code into the plotter's small dialect) |
+| The queue, starting and stopping | `hub/jobs.py` (storage), `hub/spooler.py` (streaming) |
+| Talking to the plotter | `hub/plotter.py` |
+| Settings and pen presets | `hub/config.py` |
+| Timing model and safe area | `plotmodel.py`, `hub/geometry.py` |
+| The geometry maths explained (belts ↔ x, y, tension) | [`docs/geometry.md`](docs/geometry.md); its figures come from `docs/figures.py` (rerun it if the maths or default geometry changes) |
+| HTTP endpoints | `hub/app.py` (all of them; see `/docs` on a running hub) |
+| The UI | `web/src/lib/*.svelte`, one file per tab or panel |
+| Calibration maths | `hub/calibration.py` (in the app), `tools/calibrate.py` and `tools/calsession.py` (command line) |
+
+## How a drawing happens
+
+1. A picture arrives in the web app. The hub runs `pipeline.py` in a **worker process** (OpenCV must not block the server), which calls into `img2gcode.py` to get paths and then writes G-code into a job folder (`~/.local/share/polarplot/jobs/<id>/`).
+2. The job sits in the queue as a draft. **Nothing ever starts by itself**: someone has to put paper up and press Start. That's deliberate, so don't add auto-start.
+3. The spooler sends the job's G-code a few lines ahead of the pen. The firmware queues up to 40 lines and replies `ok` once a line is *queued*, not drawn; the hub tracks real progress from `STATUS`.
+4. On the plotter, `server.py` splits each line into short segments, converts every segment to belt lengths, and `agent.py` makes the step pulses for both motors together.
+
+## Coordinates
+
+- **Board mm**: from the board's top-left corner, x to the right, **y down**. This is what the firmware thinks in.
+- **Page mm**: from the paper's top-left corner (the paper's position is set with `PAPER`). G-code from jobs is in page mm.
+- The plotter only stores belt lengths, as step counts. "Where the pen is" is worked out from those plus the motor positions. Tell it where the pen is with `PEN x y` or "The pen is here" in the UI.
+- **Positive steps mean belt out (longer).**
+
+## The weird bits
+
+### Firmware (MicroPython on a small chip)
+
+- **RAM is tight.** The board compiles Python source on boot, and big files have run it out of memory, which makes an update roll back. That's why `homing.py` is a separate module imported only when needed, and why the hub precompiles to `.mpy` when it can. Keep the hot modules lean.
+- **MicroPython isn't CPython.** Some things that work on your computer fail on the board: tuple slices with a step (`t[::-1]` raises "only slices with step=1"), many stdlib modules, f-string corner cases. `python -m py_compile` passing proves nothing; run it on the fake plotter or the real thing.
+- **Module globals are mutated on purpose.** `STEPS_PER_MM`, `ADDR_A`/`ADDR_B` and `SWAPPED` in `agent.py` change at runtime (calibration, `SWAP`). Other modules read them as `hw.NAME` (attribute access at call time). **Never `from agent import ADDR_A`**: you'd keep a stale copy.
+- **New `Agent.do()` commands must also be added to `MACHINE_CMDS` in `server.py`**, or the server treats them as G-code.
+- **Device state lives in JSON files on the board**: `agent.json` (pen, paper, motors, belt scale, cradle, parked, swap, stops) and `server.json` (servo). They survive firmware updates. Old files must keep loading, so `Agent.load()` reads keys defensively, and the step scale is stored per revolution so a microstepping change doesn't break it.
+- **The firmware version is a hash** of `agent`, `server` and `homing` (`.py` or `.mpy`). The hub compares it with the files in `firmware/` to offer an update. Any edit there makes the hub show an update as available.
+- **`boot.py`, `main.py` and `fwsafe.py` only change over USB.** They're the rollback safety net, so an update can't replace them.
+- **Two gitignored files never leave the user's machine and the board.** `firmware/wifi_secrets.py` holds the Wi-Fi password. `firmware/fw_key.py` holds `FW_KEY`, the firmware-update key, which the hub makes on its first run (`ensure_key()` in `hub/firmware.py`, or `python3 -m hub.firmware`). The hub reads the key from that file and the board imports the same file, so there's no setting to keep in step. A board with no key refuses all updates. Neither file is protected from over-the-air replacement, which is how `python3 -m hub.firmware rotate` changes the key without a cable; `server.py` still accepts `FW_KEY` in `wifi_secrets.py` for boards set up before `fw_key.py` existed. Never print the key, put it in settings or the API, or commit it.
+- **Motor wiring can be swapped in software** (`SWAP ON`, saved). It exchanges the STEP/DIR pins and UART addresses so that A is still the left motor. The direction flags (`INVERT_A`/`INVERT_B`) stay with the motor, not the socket.
+- **Wi-Fi hiccups freeze the plotter for a moment.** After a pause, the motion code ramps back up to speed instead of resuming at full speed, because a loaded motor that restarts abruptly loses steps. Keep that behaviour.
+- **Currents and speed caps are hard-won.** The comments next to `RUN_RMS_MA`, `HOLD_RMS_MA` and `MAX_STEPS_S` record what went wrong at lower values (slipping belts, lost steps). Don't lower them casually.
+- **StallGuard homing is experimental.** It needs stealthChop, it's noisy at low speed, and driving into the belt stops is loud. Don't make it part of any automatic flow.
+
+### Hub
+
+- **Run it from the project root** (`python -m hub`). `img2gcode.py` and `plotmodel.py` sit at the top level and are imported as plain modules, so the working directory matters. The systemd unit sets it.
+- **`hub/static/` is build output, and it's committed** so people can run the hub without Node. After changing anything in `web/`, run `npm run build` in `web/` and commit the result.
+- **Settings merge, they don't replace.** `PUT /api/settings` deep-merges into `hub.json`. Pen presets have their own endpoints so a stale Settings page can't resurrect deleted ones.
+- **Heavy work runs in worker processes** (`pipeline.py`, `documents.py`). Keep the event loop free: the spooler and the 4 Hz status poll share it.
+- **There's no auth.** It's a LAN service: anyone on the network can use the API. The firmware key is deliberately *not* a setting, so the API never hands it out.
+- **`POLARPLOT_*` environment variables** point a second hub at other folders and ports, so you can test without touching the real one (see the README's Development section).
+
+### Web app
+
+- Svelte 5 runes (`$state`, `$derived`, `$effect`). Live state comes over a WebSocket into `live.svelte.js`; use `act()` from there to call the API with toasts on success and failure.
+- The board view (`Board.svelte`) draws from path data on a `<canvas>`. Previews, zoom and scrubbing are all client-side.
+
+## Testing
+
+There's no automated test suite. Instead:
+
+- **`tools/fake_plotter.py`** runs the *real* firmware files on your computer, with the pins and UART stubbed out. Point a test hub at it (README → Development). Use `--fast` for instant moves. It uses the same `firmware/fw_key.py` as the hub (making one if needed), so updates against it work; it stops at "restarting" and needs starting again by hand.
+- Build the web app (`npm run build`) and check it in the browser.
+- For firmware changes, the fake plotter catches logic errors but not MicroPython-only ones (see above), or RAM. Finally test on the board, while idle, ready to watch an update roll back.
+
+## House style
+
+- Plain, British English in comments, UI text and docs ("colour", "licence" as a noun). Comments explain *why*, often with what went wrong before; keep those.
+- UI text talks to someone standing at the wall with a phone: short and concrete.
+- Keep dependencies few. The firmware is standard MicroPython only, and `send.py` and `print_job.py` use only the standard library on purpose.

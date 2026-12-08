@@ -1,0 +1,43 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 650 630' width='650' height='630' font-family='system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif' role='img' aria-label='The safe area, where both belt tensions stay usable, and the forces at one point'>
+<title>The safe area, where both belt tensions stay usable, and the forces at one point</title>
+<defs><marker id='arr' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='context-stroke'/></marker></defs>
+<rect width='650' height='630' rx='10' fill='#ffffff'/>
+<rect x='40' y='50' width='330.0' height='550.0' fill='#f6f8fa' stroke='#d0d7de'/>
+<polygon points='53.2,68.7 55.4,68.7 57.6,69.8 59.8,69.8 62.0,69.8 64.2,70.9 66.4,70.9 68.6,70.9 70.8,72.0 73.0,72.0 75.2,72.0 77.4,73.1 79.6,73.1 81.8,73.1 84.0,74.2 86.2,74.2 88.4,74.2 90.6,75.3 92.8,75.3 95.0,75.3 97.2,76.4 99.4,76.4 101.6,76.4 103.8,76.4 106.0,77.5 108.2,77.5 110.4,77.5 112.6,77.5 114.8,78.6 117.0,78.6 119.2,78.6 121.4,78.6 123.6,79.7 125.8,79.7 128.0,79.7 130.2,79.7 132.4,79.7 134.6,80.8 136.8,80.8 139.0,80.8 141.2,80.8 143.4,80.8 145.6,80.8 147.8,81.9 150.0,81.9 152.2,81.9 154.4,81.9 156.6,81.9 158.8,81.9 161.0,81.9 163.2,81.9 165.4,83.0 167.6,83.0 169.8,83.0 172.0,83.0 174.2,83.0 176.4,83.0 178.6,83.0 180.8,83.0 183.0,83.0 185.2,83.0 187.4,83.0 189.6,83.0 191.8,83.0 194.0,83.0 196.2,83.0 198.4,83.0 200.6,83.0 202.8,83.0 205.0,83.0 207.2,83.0 209.4,83.0 211.6,83.0 213.8,83.0 216.0,83.0 218.2,83.0 220.4,83.0 222.6,83.0 224.8,83.0 227.0,83.0 229.2,83.0 231.4,83.0 233.6,83.0 235.8,83.0 238.0,83.0 240.2,83.0 242.4,83.0 244.6,83.0 246.8,81.9 249.0,81.9 251.2,81.9 253.4,81.9 255.6,81.9 257.8,81.9 260.0,81.9 262.2,81.9 264.4,80.8 266.6,80.8 268.8,80.8 271.0,80.8 273.2,80.8 275.4,80.8 277.6,79.7 279.8,79.7 282.0,79.7 284.2,79.7 286.4,79.7 288.6,78.6 290.8,78.6 293.0,78.6 295.2,78.6 297.4,77.5 299.6,77.5 301.8,77.5 304.0,77.5 306.2,76.4 308.4,76.4 310.6,76.4 312.8,76.4 315.0,75.3 317.2,75.3 319.4,75.3 321.6,74.2 323.8,74.2 326.0,74.2 328.2,73.1 330.4,73.1 332.6,73.1 334.8,72.0 337.0,72.0 339.2,72.0 341.4,70.9 343.6,70.9 345.8,70.9 348.0,69.8 350.2,69.8 352.4,69.8 354.6,68.7 356.8,68.7 356.8,74.2 354.6,85.2 352.4,95.1 350.2,106.1 348.0,117.1 345.8,128.1 343.6,138.0 341.4,149.0 339.2,161.1 337.0,172.1 334.8,184.2 332.6,196.3 330.4,208.4 328.2,221.6 326.0,235.9 323.8,251.3 321.6,267.8 319.4,285.4 317.2,306.3 315.0,328.3 312.8,354.7 310.6,385.5 308.4,424.0 306.2,474.6 304.0,543.9 301.8,600.0 299.6,600.0 297.4,600.0 295.2,600.0 293.0,600.0 290.8,600.0 288.6,600.0 286.4,600.0 284.2,600.0 282.0,600.0 279.8,600.0 277.6,600.0 275.4,600.0 273.2,600.0 271.0,600.0 268.8,600.0 266.6,600.0 264.4,600.0 262.2,600.0 260.0,600.0 257.8,600.0 255.6,600.0 253.4,600.0 251.2,600.0 249.0,600.0 246.8,600.0 244.6,600.0 242.4,600.0 240.2,600.0 238.0,600.0 235.8,600.0 233.6,600.0 231.4,600.0 229.2,600.0 227.0,600.0 224.8,600.0 222.6,600.0 220.4,600.0 218.2,600.0 216.0,600.0 213.8,600.0 211.6,600.0 209.4,600.0 207.2,600.0 205.0,600.0 202.8,600.0 200.6,600.0 198.4,600.0 196.2,600.0 194.0,600.0 191.8,600.0 189.6,600.0 187.4,600.0 185.2,600.0 183.0,600.0 180.8,600.0 178.6,600.0 176.4,600.0 174.2,600.0 172.0,600.0 169.8,600.0 167.6,600.0 165.4,600.0 163.2,600.0 161.0,600.0 158.8,600.0 156.6,600.0 154.4,600.0 152.2,600.0 150.0,600.0 147.8,600.0 145.6,600.0 143.4,600.0 141.2,600.0 139.0,600.0 136.8,600.0 134.6,600.0 132.4,600.0 130.2,600.0 128.0,600.0 125.8,600.0 123.6,600.0 121.4,600.0 119.2,600.0 117.0,600.0 114.8,600.0 112.6,600.0 110.4,600.0 108.2,600.0 106.0,543.9 103.8,474.6 101.6,424.0 99.4,385.5 97.2,354.7 95.0,328.3 92.8,306.3 90.6,285.4 88.4,267.8 86.2,251.3 84.0,235.9 81.8,221.6 79.6,208.4 77.4,196.3 75.2,184.2 73.0,172.1 70.8,161.1 68.6,149.0 66.4,138.0 64.2,128.1 62.0,117.1 59.8,106.1 57.6,95.1 55.4,85.2 53.2,74.2' fill='#cce3fd' stroke='#84b9f3' stroke-width='1.5' stroke-linejoin='round'/>
+<text x='205.0' y='468.0' font-size='15' fill='#0f4a96' text-anchor='middle' font-weight='600'>safe area</text>
+<text x='205.0' y='481.8' font-size='12' fill='#0f4a96' text-anchor='middle' font-weight='normal'>both belts between 0.2× and 5×</text>
+<text x='205.0' y='491.7' font-size='12' fill='#0f4a96' text-anchor='middle' font-weight='normal'>the gondola's weight</text>
+<rect x='40.8' y='56.6' width='22' height='22' rx='4' fill='#1f2328'/>
+<text x='51.8' y='49.6' font-size='13' fill='#1f2328' text-anchor='middle' font-weight='600'>motor A</text>
+<rect x='347.2' y='56.6' width='22' height='22' rx='4' fill='#1f2328'/>
+<text x='358.2' y='49.6' font-size='13' fill='#1f2328' text-anchor='middle' font-weight='600'>motor B</text>
+<line x1='51.8' y1='67.6' x2='150.0' y2='259.0' stroke='#257de0' stroke-width='1.2' stroke-linecap='round' stroke-dasharray='3 4'/>
+<line x1='358.2' y1='67.6' x2='150.0' y2='259.0' stroke='#f47230' stroke-width='1.2' stroke-linecap='round' stroke-dasharray='3 4'/>
+<line x1='150.0' y1='259.0' x2='122.1' y2='204.6' stroke='#257de0' stroke-width='3' stroke-linecap='round' marker-end='url(#arr)'/>
+<line x1='150.0' y1='259.0' x2='177.9' y2='233.4' stroke='#f47230' stroke-width='3' stroke-linecap='round' marker-end='url(#arr)'/>
+<line x1='150.0' y1='259.0' x2='150.0' y2='339.0' stroke='#1f2328' stroke-width='3' stroke-linecap='round' marker-end='url(#arr)'/>
+<text x='118.1' y='196.6' font-size='13' fill='#1f2328' text-anchor='end' font-weight='600'>T<tspan baseline-shift='sub' font-size='9'>A</tspan> = 0.76</text>
+<text x='181.9' y='225.4' font-size='13' fill='#1f2328' text-anchor='start' font-weight='600'>T<tspan baseline-shift='sub' font-size='9'>B</tspan> = 0.47</text>
+<text x='158.0' y='343.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='600'>weight = 1</text>
+<circle cx='150.0' cy='259.0' r='5' fill='#1f2328' stroke='#ffffff' stroke-width='2'/>
+<text x='400.0' y='80.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>Forces on the gondola, drawn to</text>
+<text x='400.0' y='99.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>scale at one point. The two belt</text>
+<text x='400.0' y='118.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>pulls and the weight must add</text>
+<text x='400.0' y='137.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>up to nothing, which fixes both</text>
+<text x='400.0' y='156.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>tensions.</text>
+<text x='400.0' y='175.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'></text>
+<text x='400.0' y='194.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>Where either tension leaves</text>
+<text x='400.0' y='213.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>0.2–5× the weight, the firmware</text>
+<text x='400.0' y='232.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>refuses to go (grey):</text>
+<text x='400.0' y='251.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'></text>
+<text x='400.0' y='270.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>• along the top, the belts are</text>
+<text x='400.0' y='289.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>   nearly in line and pull against</text>
+<text x='400.0' y='308.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>   each other: tension soars;</text>
+<text x='400.0' y='327.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'></text>
+<text x='400.0' y='346.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>• low down at the sides, one</text>
+<text x='400.0' y='365.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>   belt goes slack and the pen</text>
+<text x='400.0' y='384.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'>   swings.</text>
+<text x='400.0' y='403.0' font-size='13' fill='#1f2328' text-anchor='start' font-weight='normal'></text>
+<text x='400.0' y='422.0' font-size='13' fill='#59636e' text-anchor='start' font-weight='normal'>Motors as in agent.py's defaults:</text>
+<text x='400.0' y='441.0' font-size='13' fill='#59636e' text-anchor='start' font-weight='normal'>A (21.5, 32), B (578.5, 32).</text>
+</svg>

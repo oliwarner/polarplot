@@ -1,0 +1,30 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 720 530' width='720' height='530' font-family='system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif' role='img' aria-label='The pen hangs where two belts of length L_A and L_B meet'>
+<title>The pen hangs where two belts of length L_A and L_B meet</title>
+<defs><marker id='arr' viewBox='0 0 10 10' refX='9' refY='5' markerWidth='7' markerHeight='7' orient='auto-start-reverse'><path d='M0,0 L10,5 L0,10 z' fill='context-stroke'/></marker></defs>
+<rect width='720' height='530' rx='10' fill='#ffffff'/>
+<rect x='60' y='50' width='600.0' height='450' fill='#f6f8fa' stroke='#d0d7de'/>
+<line x1='60.0' y1='50.0' x2='130.0' y2='50.0' stroke='#59636e' stroke-width='1.5' stroke-linecap='round' marker-end='url(#arr)'/>
+<text x='138.0' y='54.0' font-size='13' fill='#59636e' text-anchor='start' font-weight='normal' font-style='italic'>x</text>
+<line x1='60.0' y1='50.0' x2='60.0' y2='120.0' stroke='#59636e' stroke-width='1.5' stroke-linecap='round' marker-end='url(#arr)'/>
+<text x='50.0' y='136.0' font-size='13' fill='#59636e' text-anchor='middle' font-weight='normal' font-style='italic'>y</text>
+<text x='64.0' y='42.0' font-size='12' fill='#59636e' text-anchor='start' font-weight='normal'>board (0, 0)</text>
+<line x1='81.5' y1='82.0' x2='638.5' y2='82.0' stroke='#59636e' stroke-width='1.5' stroke-linecap='round' stroke-dasharray='5 5'/>
+<text x='464.2' y='74.0' font-size='13' fill='#59636e' text-anchor='middle' font-weight='normal'><tspan font-style='italic'>d</tspan> (motor spacing)</text>
+<line x1='81.5' y1='82.0' x2='290.0' y2='82.0' stroke='#1f2328' stroke-width='3' stroke-linecap='round'/>
+<text x='205.8' y='102.0' font-size='15' fill='#1f2328' text-anchor='middle' font-weight='600' font-style='italic'>t</text>
+<line x1='290.0' y1='82.0' x2='290.0' y2='450.0' stroke='#1f2328' stroke-width='1.5' stroke-linecap='round' stroke-dasharray='4 4'/>
+<text x='302.0' y='266.0' font-size='15' fill='#1f2328' text-anchor='start' font-weight='600' font-style='italic'>h</text>
+<path d='M302.0,82.0 v12 h-12' fill='none' stroke='#1f2328' stroke-width='1.2'/>
+<text x='286.0' y='112.0' font-size='13' fill='#1f2328' text-anchor='end' font-weight='normal' font-style='italic'>F</text>
+<line x1='81.5' y1='82.0' x2='290.0' y2='450.0' stroke='#257de0' stroke-width='3' stroke-linecap='round'/>
+<line x1='638.5' y1='82.0' x2='290.0' y2='450.0' stroke='#f47230' stroke-width='3' stroke-linecap='round'/>
+<text x='171.8' y='270.0' font-size='15' fill='#1f2328' text-anchor='end' font-weight='600'>L<tspan baseline-shift='sub' font-size='10'>A</tspan>  belt A</text>
+<text x='478.2' y='270.0' font-size='15' fill='#1f2328' text-anchor='start' font-weight='600'>belt B  L<tspan baseline-shift='sub' font-size='10'>B</tspan></text>
+<rect x='70.5' y='71.0' width='22' height='22' rx='4' fill='#1f2328'/>
+<text x='81.5' y='64.0' font-size='13' fill='#1f2328' text-anchor='middle' font-weight='600'>motor A</text>
+<rect x='627.5' y='71.0' width='22' height='22' rx='4' fill='#1f2328'/>
+<text x='638.5' y='64.0' font-size='13' fill='#1f2328' text-anchor='middle' font-weight='600'>motor B</text>
+<circle cx='290.0' cy='450.0' r='7' fill='#1f2328' stroke='#ffffff' stroke-width='2'/>
+<text x='290.0' y='476.0' font-size='14' fill='#1f2328' text-anchor='middle' font-weight='600'>pen  (<tspan font-style='italic'>x</tspan>, <tspan font-style='italic'>y</tspan>)</text>
+<text x='652.0' y='490.0' font-size='12' fill='#59636e' text-anchor='end' font-weight='normal'>y points down, in mm, like the firmware</text>
+</svg>

@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[oc]
+.venv/
+build/
+dist/
+*.egg-info
+.pytest_cache/
+.ruff_cache/
+
+# web client (hub/static/ is the built client: it's committed so the hub runs without Node)
+web/node_modules/
+web/dist/
+
+# your Wi-Fi password: copy firmware/wifi_secrets.example.py instead
+firmware/wifi_secrets.py
+# the firmware-update key, made by the hub on its first run (python3 -m hub.firmware makes it by hand)
+firmware/fw_key.py
+# bytecode made by mpy-cross, and state files copied off a board (mpremote cp :agent.json .)
+*.mpy
+firmware/*.json
+firmware/*.bak
+firmware/*.new
+
+# secrets and local settings
+.env
+.env.*
+*.local.json
+hub.json
+
+# editors and OS clutter
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# logs and scratch
+*.log
+/tmp/

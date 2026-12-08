@@ -1,0 +1,34 @@
+[project]
+name = "polarplot"
+version = "0.1.0"
+description = "Polar Plot: hub, web client and firmware for a two-motor wall plotter (polargraph)"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Oli Warner", email = "oli@thepcspy.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.165.0",
+    "fonttools==4.68.0",
+    "mpy-cross>=1.29",
+    "opencv-python>=5.0.0.93",
+    "python-multipart>=0.0.34",
+    "svgelements>=1.9.6",
+    "uharfbuzz>=0.57",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/oliwarner/polarplot"
+Issues = "https://github.com/oliwarner/polarplot/issues"
+
+[tool.uv]
+# A set of scripts, not an installable package: nothing to build.
+package = false
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+]
