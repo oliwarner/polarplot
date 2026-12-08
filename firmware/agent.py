@@ -435,10 +435,26 @@ class Agent:
         sa, sb = self.plot.sa, self.plot.sb
         if self.park_slack:
             sa, sb = sa - self.park_slack[0], sb - self.park_slack[1]
-        return self.world.pos_xy(sa, sb)
+        return self._xy(self.world.pos_xy(sa, sb))
+
+    @staticmethod
+    def _xy(xy):
+        # None: the belt lengths can't meet (the position was stale, then the belts were moved freely)
+        if xy is None:
+            raise ValueError("pen position unknown: the belt lengths don't meet, send PEN x y")
+        return xy
+
+    def where(self):
+        """The pen position for reports, or None when it's unknown or impossible."""
+        if not self.world.ready():
+            return None
+        try:
+            return self.seated_xy()
+        except ValueError:
+            return None
 
     def save(self):
-        x, y = self.seated_xy() if self.world.ready() else (None, None)
+        x, y = self.where() or (None, None)
         with open(SAVE_FILE, "w") as f:
             json.dump({"pen": [x, y] if x is not None else None, "paper": self.world.paper,
                        "cradle": list(self.cradle) if self.cradle else None, "parked": self.park_slack, "stops": self.stops,
@@ -471,7 +487,7 @@ class Agent:
         return max(1.0, min(v, MAX_SPEED_MM_S))
 
     def pen_xy(self):
-        return self.world.pos_xy(self.plot.sa, self.plot.sb)
+        return self._xy(self.world.pos_xy(self.plot.sa, self.plot.sb))
 
     def do(self, cmd, args):
         global STEPS_PER_MM

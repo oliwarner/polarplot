@@ -100,6 +100,9 @@ DEFAULTS = {
     # the resting cradle (a cup the gondola sits in): the firmware keeps its position; park after each job?
     # enabled: there is a cradle (until then the Control tab doesn't offer it and jobs never park)
     "cradle": {"enabled": False, "auto_park": False, "slack": 5.0, "pen_change": True},
+    # a mark on the board to bring a lost gondola back to (Control tab, Free move): {"x", "y"} board mm,
+    # or None. "It's at the target" then sets the pen position there, with nothing to type
+    "target": None,
     # who to tell when the plotter needs someone: a push URL (e.g. an ntfy topic) and what to send
     "notify": {"url": "", "pen_change": True, "job_end": True},
     "motors_fallback": [[21.5, 32.0], [578.5, 32.0]],   # used until the plotter reports its own

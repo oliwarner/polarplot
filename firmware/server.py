@@ -267,8 +267,9 @@ class Machine:
             out["mem_free"] = gc.mem_free()           # bytes of MicroPython heap free right now
         except Exception:  # noqa
             pass
-        if w.ready():
-            x, y = self.ag.seated_xy()
+        xy = self.ag.where()
+        if xy:
+            x, y = xy
             out["pen"] = [round(x, 1), round(y, 1)]
             out["tension"] = [round(t, 2) for t in w.tensions(x, y)]
             if w.paper:

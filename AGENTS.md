@@ -29,7 +29,7 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 | Belt-stop homing (experimental) | `firmware/homing.py`, loaded only when `HOME` is sent |
 | Pictures → lines | `img2gcode.py` (the algorithms), `hub/pipeline.py` (jobs, pens, colours) |
 | Shapes and lettering | `hub/drawing.py`, fonts in `hub/fonts/` |
-| PDFs and the network printer | `hub/documents.py`, `hub/printer.py`, `hub/print_job.py` |
+| PDFs, SVGs and the network printer | `hub/documents.py` (an SVG is turned into a one-page PDF with `rsvg-convert`, then handled exactly like a PDF), `hub/printer.py`, `hub/print_job.py` |
 | G-code from elsewhere | `hub/gcode.py` (rewrites any G-code into the plotter's small dialect) |
 | The queue, starting and stopping | `hub/jobs.py` (storage), `hub/spooler.py` (streaming) |
 | Talking to the plotter | `hub/plotter.py` |

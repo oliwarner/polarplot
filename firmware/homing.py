@@ -342,5 +342,6 @@ async def home(mc, args):
         w.home = None
         out["pen"] = None
     else:
-        out["pen"] = [round(v, 1) for v in ag.seated_xy()] if w.ready() else None
+        xy = ag.where()
+        out["pen"] = [round(v, 1) for v in xy] if xy else None
     return json.dumps(out)

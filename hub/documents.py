@@ -5,6 +5,7 @@ What arrives depends on the device that printed:
   as strokes); pages with embedded images are rendered and go through the image pipeline.
 - PWG raster (IPP Everywhere) and Apple raster (URF, iPhones and Macs): page bitmaps.
 - JPEG / PNG: one bitmap.
+- SVG: converted to a one-page PDF (rsvg-convert) and read like one, so its lines stay lines.
 
 A page is a dict: {"kind": "vector", "paths": [Nx2 mm arrays], "w": mm, "h": mm} or
 {"kind": "raster", "gray": uint8 array, "w": mm or None, "h": mm or None}.
@@ -31,6 +32,13 @@ def convert(path, content_type):
     head = path.read_bytes()[:8]
     if head.startswith(b"%PDF") or content_type == "application/pdf":
         return pdf_pages(path)
+    if content_type == "image/svg+xml" or is_svg(path.read_bytes()[:4096]):
+        pdf = path.with_suffix(".svg.pdf")
+        pdf.write_bytes(svg_to_pdf(path.read_bytes()))
+        try:
+            return pdf_pages(pdf)
+        finally:
+            pdf.unlink(missing_ok=True)
     if head.startswith(b"RaS2") or content_type == "image/pwg-raster":
         return [_raster(g, w, h) for g, w, h in read_pwg(path.read_bytes())]
     if head.startswith(b"UNIRAST") or content_type == "image/urf":
@@ -44,6 +52,25 @@ def convert(path, content_type):
 
 def _raster(gray, w_mm, h_mm):
     return {"kind": "raster", "gray": gray, "w": w_mm, "h": h_mm}
+
+
+# ------------------------------------------------------------------ SVG
+def is_svg(head):
+    """Whether these first bytes look like an SVG (possibly after an XML declaration, comments or a BOM)."""
+    text = head[:4096].decode("utf-8", errors="ignore").lstrip("\ufeff \t\r\n")
+    return text.startswith(("<?xml", "<svg", "<!--", "<!DOCTYPE svg")) and "<svg" in text
+
+
+def svg_to_pdf(data):
+    """SVG bytes -> one-page PDF bytes, at the SVG's own size (mm, in or px at 96/in, as it says).
+    Read from stdin, so the SVG can't pull in files from the hub's disk by relative path."""
+    try:
+        r = subprocess.run(["rsvg-convert", "--format", "pdf"], input=data, capture_output=True, timeout=120)
+    except FileNotFoundError:
+        raise ValueError("SVGs need rsvg-convert on the hub computer (sudo apt install librsvg2-bin)")
+    if r.returncode or not r.stdout.startswith(b"%PDF"):
+        raise ValueError("couldn't read that SVG: " + (r.stderr.decode(errors="replace").strip()[:200] or "no output"))
+    return r.stdout
 
 
 # ------------------------------------------------------------------ PDF

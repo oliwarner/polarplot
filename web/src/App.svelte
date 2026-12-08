@@ -5,6 +5,7 @@
   import Board from "./lib/Board.svelte";
   import Scrubber from "./lib/Scrubber.svelte";
   import Controls from "./lib/Controls.svelte";
+  import Recover from "./lib/Recover.svelte";
   import NewJob from "./lib/NewJob.svelte";
   import Draw from "./lib/Draw.svelte";
   import Queue from "./lib/Queue.svelte";
@@ -39,7 +40,10 @@
   });
   const printing = $derived(live.spool.phase !== "idle");
   // "Current job" only exists while something prints (and stays while you're looking at it)
+  // "Recover" only exists while the pen position is lost or in doubt (after a restart or a power cut)
+  const lost = $derived(live.connected && !!live.plotter && (!live.plotter.pen || !live.penOk));
   const tabs = $derived([
+    ...(lost || ui.tab === "recover" ? [["recover", "Recover"]] : []),
     ...(printing || ui.tab === "job" ? [["job", "Current job"]] : []),
     ["queue", "Jobs"], ["control", "Control"], ["settings", "Settings"],
   ]);
@@ -52,6 +56,16 @@
       untrack(() => go("job"));
     }
     wasPrinting = p;
+  });
+
+  // Position lost: open Recover (not if you're editing a job or changing settings). Found again: on to
+  // Control, to check it with a jog.
+  let wasLost = false;
+  $effect(() => {
+    const l = lost;
+    if (l && !wasLost && untrack(() => ui.tab !== "settings" && !composing)) untrack(() => go("recover"));
+    if (!l && wasLost && untrack(() => ui.tab === "recover")) untrack(() => go("control"));
+    wasLost = l;
   });
 
   function go(tab) {
@@ -162,8 +176,9 @@
 
 {#if live.connected && !live.penOk}
   <div class="banner">
-    <strong>The plotter restarted.</strong> Its pen position may be wrong (a power cut drops the gondola).
-    Check where the pen really is: set it on the Control tab, or
+    {#if live.penLost === "release"}<strong>The motors were released.</strong> The pen position may be wrong (the gondola can drop or slide).
+    {:else}<strong>The plotter restarted.</strong> Its pen position may be wrong (a power cut drops the gondola).{/if}
+    Find it again on the <button class="link" onclick={() => go("recover")}>Recover</button> tab, or
     <button onclick={() => act(() => api.post("/api/plotter/confirm-pen"), "Pen position confirmed")}>the position is right</button>
     {#if live.plotter?.cradle && (live.settings?.cradle?.enabled || live.plotter?.parked)}
       or sit it in the cradle with both belts just taut and
@@ -181,7 +196,8 @@
       {/each}
     </nav>
     <div class="panel">
-      {#if ui.tab === "job"}<Job />
+      {#if ui.tab === "recover"}<Recover />
+      {:else if ui.tab === "job"}<Job />
       {:else if ui.tab === "control"}<Controls />
       {:else if ui.tab === "queue"}
         {#key formKey}

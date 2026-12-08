@@ -70,6 +70,7 @@ function applyStatus(m) {
   live.motors = m.motors;
   live.address = m.address;
   live.penOk = m.pen_ok !== false;
+  live.penLost = m.pen_lost ?? null; // why it's in doubt: "restart" or "release"
   if (m.firmware) live.firmware = m.firmware;
   if (m.printer) live.printer = m.printer;
 }

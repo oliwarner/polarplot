@@ -25,7 +25,7 @@ Polar Plot is the software for a **polargraph**: a pen hangs from two belts, a m
 
 - **Pictures to plots.** Drop in an image and choose a style: hatch, contour, hatch + contour, halftone, linear or radial fuzz, or handwriting. Rotate it, fit it, and drag it into place on the paper, with a live preview of every line.
 - **Handwriting and line art.** Notes, signatures and sketches are drawn as one line down the middle of each stroke, the way they were written, instead of being outlined or filled in. The editor measures the strokes and tells you how wide they are at the size you're plotting, so you can pick a pen to match.
-- **PDFs.** Drop one in and pick a page. It plots its own exact lines (all of them, or only some colours) at its real size, or in any of the picture styles.
+- **PDFs and SVGs.** Drop one in (and for a PDF, pick a page). It plots its own exact lines (all of them, or only some colours) at its real size, or in any of the picture styles. SVGs from Inkscape, vpype, Illustrator or your own scripts keep their size, colours, curves and text.
 - **Draw and letter.** On a blank page or over a picture: lines, rectangles, circles, freehand and lettering, with a toolbar on the board. Single-stroke fonts write each letter as one line. Display, signwriting and script fonts can be outlined, filled in, hatched or traced as a single line, and it suggests a pen for the letter size.
 - **Colour, with as many pens as you like.** Each pen gets its own tab with its own style, width and colour. A pen draws the whole picture, one colour of it (split the picture into any number of colours), or colours you pick by clicking the picture or its palette. The preview shows every pen in its own colour at its real width, and **Show only this pen** isolates one.
 - **G-code too.** Drop in a file from Inkscape, vpype or anything else. Arcs, Z-axis pen moves, inches and relative moves are all handled, and `M6 T<n>` tool changes become pen changes.
@@ -50,6 +50,7 @@ Polar Plot is the software for a **polargraph**: a pen hangs from two belts, a m
 ### Setting up the machine
 
 - **No tape measure.** Right-click (or long-press) the board where the pen is and choose **The pen is here**. Set the paper corner from the pen position. The safe area, where the belts stay usefully tight, is drawn on the board, and jobs outside it are refused.
+- **Recover after a power cut.** When the plotter has lost track of the pen, a **Recover** tab opens by itself. Drive the belts directly (no position needed, no safety limits) to a target mark you set up once on the board, and press **It's at the target**: nothing to measure or type.
 - **Calibration.** A 9-point cycle in Settings: the plotter draws crosses, you measure them, and it corrects its motor positions and belt scale.
 - **Pen lift tuning.** Nudge the servo a degree at a time from the Control tab to find where the nib touches and where it clears, then save the up and down positions. Each pen preset can add extra lift.
 - **A cradle to come home to.** Optionally, add a cup on the board for the gondola to park in, after each job if you like. While parked, the position survives power cuts. If it's ever lost, sit the gondola in the cup and press a button, with nothing to measure. See [the hardware guide](hardware/README.md#resting-cradle-optional).
@@ -94,7 +95,7 @@ To keep the hub running, install it as a user service. It then starts at boot, l
 ./systemd/install.sh
 ```
 
-For the network printer, install CUPS's IPP tools and the PDF utilities (`sudo apt install cups-ipp-utils poppler-utils avahi-daemon` on Debian and Ubuntu). Without them, everything else still works.
+For the network printer, install CUPS's IPP tools and the PDF utilities (`sudo apt install cups-ipp-utils poppler-utils avahi-daemon` on Debian and Ubuntu), and `librsvg2-bin` for SVGs. Without them, everything else still works.
 
 ### 2. Flash the plotter
 

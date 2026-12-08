@@ -41,7 +41,6 @@ class Hub:
         self.store = JobStore(self.data)
         self.clients = set()
         self.link = PlotterLink(self.settings, self._on_link)
-        self.pen_ok = True                     # False after the plotter rebooted until someone checks the pen
         self._last_accepted = None
         self.expect_reboot = False             # set while the hub restarts the plotter itself (firmware update)
         self.state_file = self.data / "state.json"
@@ -75,7 +74,7 @@ class Hub:
     def status_msg(self):
         return {"type": "status", "connected": self.link.connected, "error": self.link.error,
                 "plotter": self.link.status, "spool": self.spooler.info(), "motors": self.link.motors(),
-                "pen_ok": self.pen_ok, "firmware": self.firmware_info(), "printer": self.printer.info(),
+                "pen_ok": self.pen_ok, "pen_lost": None if self.pen_ok else self.pen_lost, "firmware": self.firmware_info(), "printer": self.printer.info(),
                 "address": "%s:%s" % self.link.addr}
 
     async def _on_link(self, link):
@@ -106,6 +105,42 @@ class Hub:
                 log.warning("the plotter restarted (boot %s): %s", n, why)
                 await self.rebooted(why)
 
+    # Whether the pen position can be trusted: False after the plotter restarted or its motors were let go,
+    # until someone checks the pen. Kept in state.json, so a hub restart doesn't forget the doubt.
+    @property
+    def pen_ok(self):
+        return not self.state.get("pen_lost")
+
+    @pen_ok.setter
+    def pen_ok(self, ok):
+        if ok == self.pen_ok:
+            return
+        if ok:
+            self.state.pop("pen_lost", None)
+        else:
+            self.state["pen_lost"] = "restart"
+        self.state_file.write_text(json.dumps(self.state))
+
+    @property
+    def pen_lost(self):
+        """Why the position is in doubt: "restart" or "release" (the motors were let go), or None."""
+        return self.state.get("pen_lost")
+
+    @pen_lost.setter
+    def pen_lost(self, why):
+        self.state["pen_lost"] = why
+        self.state_file.write_text(json.dumps(self.state))
+
+    async def released(self):
+        """The motors were let go: the gondola can drop or slide, so its position is in doubt, just as after
+        a power cut (Recover). Not if it's parked in its cradle, which holds it."""
+        if (self.link.status or {}).get("parked"):
+            return
+        self.pen_ok = False
+        self.pen_lost = "release"
+        await self.log("the motors were released: check the pen position before plotting")
+        await self.broadcast(self.status_msg())
+
     async def rebooted(self, why=None):
         """The plotter restarted (power cut, reset...). It restores the pen position it last saved,
         which is wrong if it was moving or the gondola dropped, so ask for a check - unless the hub
@@ -119,6 +154,7 @@ class Hub:
             await self.log("the plotter restarted with the pen in its cradle: position kept")
             return
         self.pen_ok = False
+        self.pen_lost = "restart"
         log.warning("the plotter restarted: pen position needs checking")
         await self.broadcast({"type": "log", "t": time.time(),
                               "text": "The plotter restarted. Check the pen position before plotting."})
@@ -551,6 +587,22 @@ async def jog(dx: float = Body(...), dy: float = Body(...), speed: float = Body(
     return {"reply": (await hub.cmd(f"JOG {dx:g} {dy:g} {sp:g}"))[-1]}
 
 
+FREE_MAX_MM = 50.0            # longest free belt move: the firmware's CORD blocks until done, so keep each short
+FREE_SPEED = 20.0             # mm/s of belt
+
+
+@app.post("/api/plotter/free-jog")
+async def free_jog(a: float = Body(...), b: float = Body(...), speed: float = Body(None)):
+    """Move the belts by these lengths (mm, + = out), with no safe-area check and no need to know where
+    the pen is: for getting a lost gondola to a spot you can read, then setting the position there."""
+    hub.require_idle_for_manual()
+    if max(abs(a), abs(b)) > FREE_MAX_MM:
+        raise HTTPException(400, f"at most {FREE_MAX_MM:g} mm of belt per free move")
+    sp = min(speed or FREE_SPEED, FREE_SPEED)
+    # HOLD first: after a RELEASE the motors are off, and a belt move would do nothing
+    return {"reply": (await hub.cmd("HOLD", f"CORD {a:g} {b:g} {sp:g}"))[-1]}
+
+
 @app.post("/api/plotter/goto")
 async def goto(x: float = Body(...), y: float = Body(...), frame: str = Body("board"), speed: float = Body(None),
                paper: dict = Body(None)):
@@ -565,7 +617,7 @@ async def goto(x: float = Body(...), y: float = Body(...), frame: str = Body("bo
 @app.post("/api/plotter/set-pen")
 async def set_pen(x: float = Body(...), y: float = Body(...)):
     hub.require_idle_for_manual()
-    r = (await hub.cmd(f"PEN {x:g} {y:g}"))[-1]
+    r = (await hub.cmd("HOLD", f"PEN {x:g} {y:g}"))[-1]   # hold it there: it may have been released
     hub.pen_ok = True
     await hub.broadcast(hub.status_msg())
     return {"reply": r}
@@ -681,9 +733,13 @@ async def put_servo(v: dict = Body(...)):
 async def command(line: str = Body(..., embed=True)):
     hub.require_idle_for_manual()
     try:
-        return {"reply": await hub.link.command(line)}
+        reply = await hub.link.command(line)
     except NotConnected as e:
         raise HTTPException(503, str(e))
+    if line.split()[:1] == ["RELEASE"] or line.strip().upper() == "RELEASE":
+        if reply.startswith("ok"):
+            await hub.released()
+    return {"reply": reply}
 
 
 # ===================================================================== calibration
@@ -799,12 +855,18 @@ async def upload_image(file: UploadFile = File(...)):
     return {"id": iid, "w": w, "h": h, "name": file.filename, "trim": pipeline.content_box(gray), "colours": colours}
 
 
-# ----- PDFs: pick a page, and it's edited as a picture that also has its own exact lines
+# ----- PDFs (and SVGs, made into one-page PDFs): pick a page, and it's edited as a picture that also
+# has its own exact lines
 @app.post("/api/pdf")
 async def upload_pdf(file: UploadFile = File(...)):
     data = await file.read()
+    if documents.is_svg(data[:4096]):
+        try:
+            data = await asyncio.get_running_loop().run_in_executor(None, documents.svg_to_pdf, data)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
     if not data.startswith(b"%PDF"):
-        raise HTTPException(400, "that isn't a PDF")
+        raise HTTPException(400, "that isn't a PDF or an SVG")
     pid = hashlib.sha1(data).hexdigest()[:16]
     d = hub.data / "pdfs"
     d.mkdir(exist_ok=True)

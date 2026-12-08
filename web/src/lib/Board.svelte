@@ -362,6 +362,20 @@
       ctx.lineTo(cx + 11, cy - 6);
       ctx.stroke();
     }
+    const tg = live.settings?.target;
+    if (tg) {                                   // the recovery target: a small ringed cross
+      const cx = X(tg.x),
+        cy = Y(tg.y);
+      ctx.strokeStyle = "#9aa1a8";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7, 0, 7);
+      ctx.moveTo(cx - 11, cy);
+      ctx.lineTo(cx + 11, cy);
+      ctx.moveTo(cx, cy - 11);
+      ctx.lineTo(cx, cy + 11);
+      ctx.stroke();
+    }
     if (ui.draw) drawOverlay(ctx);
     // a pen's area: the one being drawn, or the current pen's
     const ar = ui.areaPick?.cur ?? ui.areaShow;
@@ -393,7 +407,7 @@
     void [W, H, view, xf, settle, paper, board, live.motors, ui.previewKey, ui.offset.x, ui.offset.y, ui.t, ui.showTravel,
       ui.draggable, live.plotter?.pen?.[0], live.plotter?.pen?.[1], live.plotter?.pen_down, live.connected, live.spool.phase,
       ui.draw ? JSON.stringify(ui.draw) : "", JSON.stringify(ui.areaPick ?? null), JSON.stringify(ui.areaShow ?? null),
-      live.plotter?.cradle?.[0], live.plotter?.cradle?.[1], soloRange];
+      live.plotter?.cradle?.[0], live.plotter?.cradle?.[1], live.settings?.target?.x, live.settings?.target?.y, soloRange];
     const id = requestAnimationFrame(render);
     return () => cancelAnimationFrame(id);
   });

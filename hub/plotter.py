@@ -93,12 +93,20 @@ class PlotterLink:
                 self._cmd = await LineConn.open(host, port)
                 backoff = 1.0
                 log.info("connected to plotter %s:%s", host, port)
+                status_err = None
                 self._wake.clear()
                 while not self._wake.is_set():
                     reply = await poll.ask("STATUS", timeout=15.0)   # the plotter can stall for seconds (flash writes, Wi-Fi)
-                    if not reply.startswith("ok "):
-                        raise ConnectionError(f"bad STATUS reply: {reply!r}")
-                    await self._set(True, json.loads(reply[3:]))
+                    if reply.startswith("ok "):
+                        await self._set(True, json.loads(reply[3:]))
+                        status_err = None
+                    else:
+                        # It answered, so the link is fine: an error here is a firmware bug, and dropping the
+                        # connection over it would only loop (and lock out the commands that could fix it).
+                        if reply != status_err:
+                            log.warning("STATUS failed (still connected): %s", reply)
+                        status_err = reply
+                        await self._set(True)
                     try:
                         await asyncio.wait_for(self._wake.wait(), self.POLL_S)
                     except asyncio.TimeoutError:

@@ -2,6 +2,7 @@
   // Drive the plotter by hand: jog, go to, tell it where the pen is, pen up/down, paper corner.
   import { live, act } from "./live.svelte.js";
   import { api } from "./api.js";
+  import FreeMove from "./FreeMove.svelte";
   import { US_PER_DEG, servoDeg, servoUs } from "./geom.js";
 
   let step = $state(10);
@@ -24,6 +25,12 @@
   });
 
   const jog = (dx, dy) => can && act(() => api.post("/api/plotter/jog", { dx: dx * step, dy: dy * step }));
+  // ---- free move (FreeMove.svelte): opens by itself while the position is in doubt
+  let freeOpen = $state(false);
+  const lost = $derived(!!live.plotter && (!live.plotter.pen || !live.penOk));
+  $effect(() => {
+    if (lost) freeOpen = true;
+  });
   const setPen = async () => {
     editingPen = false;
     await act(() => api.post("/api/plotter/set-pen", { x: +penX, y: +penY }), "Pen position set");
@@ -82,6 +89,7 @@
 
   function key(e) {
     if (!can || e.target.closest("input, textarea, select")) return;
+    if (freeOpen) return; // FreeMove drives the belts with the arrow keys meanwhile
     const m = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
     if (m) {
       e.preventDefault();
@@ -126,6 +134,13 @@
       <span class="muted small">mm · arrow keys work too</span>
     </div>
   </div>
+</section>
+
+<section>
+  <details class="free" bind:open={freeOpen}>
+    <summary><h3>Free move</h3> <span class="muted small">lost the position? drive the belts directly</span></summary>
+    <FreeMove keys={freeOpen} />
+  </details>
 </section>
 
 <section>
@@ -261,6 +276,27 @@
   .lbl {
     min-width: 64px;
   }
+  .free summary {
+    cursor: pointer;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    list-style: none;
+  }
+  .free summary::-webkit-details-marker {
+    display: none;
+  }
+  .free summary h3 {
+    margin: 0;
+  }
+  .free summary::before {
+    content: "▸";
+    color: var(--muted, #888);
+  }
+  .free[open] summary::before {
+    content: "▾";
+  }
+
   input[type="number"] {
     width: 76px;
   }

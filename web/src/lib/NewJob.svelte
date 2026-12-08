@@ -213,7 +213,7 @@
     if (!r) return;
     pdf = null;
     const fresh = !image && !editJob; // a new job: set it up for the page; an existing one keeps its pens and paper
-    const base = (doc.name || "document").replace(/\.pdf$/i, "");
+    const base = (doc.name || "document").replace(/\.(pdf|svgz?)$/i, "");
     const title = doc.pages.length > 1 ? `${base} (page ${page.n})` : base;
     const info = { ...r, name: title, source: { kind: "pdf", page: page.n, pages: doc.pages.length, name: doc.name, kept: true } };
     if (!fresh) {
@@ -251,7 +251,7 @@
     const f = files?.[0];
     if (!f) return;
     if (/\.(gcode|nc|ngc|txt|tap|gc)$/i.test(f.name)) uploadGcode(f);
-    else if (/\.pdf$/i.test(f.name) || f.type === "application/pdf") uploadPdf(f);
+    else if (/\.(pdf|svgz?)$/i.test(f.name) || ["application/pdf", "image/svg+xml"].includes(f.type)) uploadPdf(f);
     else uploadImage(f);
   }
   function onPaste(e) {
@@ -291,6 +291,8 @@
   ];
   const SIZES = [["original", "Original size"], ["fit", "Fit"], ["cover", "Cover"], ["stretch", "Stretch"], ["custom", "Custom"]];
   const hasRealSize = $derived(!!image?.page); // a PDF page knows its size in mm; a photo doesn't
+  // what to call the document a vector picture came from: SVGs go through the same route as PDFs
+  const docKind = $derived(/\.svgz?$/i.test(image?.source?.name || "") ? "SVG" : "PDF");
   // the picture's own shape (px) after trimming and turning
   function shape() {
     const t = p.trim && image?.trim;
@@ -710,13 +712,13 @@
       </div>
     {:else}
       <div class="grow">
-        <strong>Drop an image, a PDF or a G-code file here</strong>
-        <div class="muted small">{pdfBusy ? "Reading the PDF…" : "or paste an image (Ctrl+V), or choose a file:"}</div>
+        <strong>Drop an image, a PDF, an SVG or a G-code file here</strong>
+        <div class="muted small">{pdfBusy ? "Reading the document…" : "or paste an image (Ctrl+V), or choose a file:"}</div>
       </div>
     {/if}
     {#if image && !editJob}<button onclick={cancel}>Cancel</button>{/if}
     {#if !image && !editJob}<button title="draw lines, shapes and text on an empty page" onclick={() => onBlank?.($state.snapshot(draft))}>Blank page</button>{/if}
-    <label class="btn">Choose…<input type="file" accept={editJob ? "image/*,.pdf,application/pdf" : "image/*,.pdf,application/pdf,.gcode,.nc,.ngc,.txt,.tap,.gc"} hidden onchange={(e) => pick(e.target.files)} /></label>
+    <label class="btn">Choose…<input type="file" accept={editJob ? "image/*,.svg,.pdf,application/pdf" : "image/*,.svg,.pdf,application/pdf,.gcode,.nc,.ngc,.txt,.tap,.gc"} hidden onchange={(e) => pick(e.target.files)} /></label>
   </section>
   {#if pdf}
     <section class="pages">
@@ -857,7 +859,7 @@
             <option value="all">the whole picture</option>
             <option value="colour">a colour of the picture</option>
             <option value="pick">colours I pick</option>
-            {#if image?.vector}<option value="vector">the PDF's own lines</option>{/if}
+            {#if image?.vector}<option value="vector">the {docKind}'s own lines</option>{/if}
           </select>
         </div>
         {#if ink.source === "all" && hasPicks}
@@ -867,10 +869,10 @@
             into {colourPens} colour{colourPens === 1 ? "" : "s"}, one for each pen set to this; this pen gets colour
             {ink.source + 1}{#if ink.color}<button class="link" title="use the picture's colour for the pen" onclick={() => (ink.color = null)}>↺ picture's colour</button>{/if}</p>
         {:else if ink.source === "vector"}
-          <p class="muted small">Exactly the lines in the PDF ({image.vector}), where the picture is: text comes out as outlined
+          <p class="muted small">Exactly the lines in the {docKind} ({image.vector}), where the picture is: text comes out as outlined
             letters. For single-line text, use a pen on the whole picture in Handwriting style instead.</p>
           {#if image.line_colours?.length > 1}
-            <div class="palette" aria-label="the PDF's line colours">
+            <div class="palette" aria-label="the {docKind}'s line colours">
               {#each image.line_colours as c}
                 <button class="swatch" class:on={ink.picks.includes(c)} style="background:{c}" title="only lines in {c}" aria-label="only lines in {c}"
                   onclick={() => togglePick(c)}></button>
@@ -879,7 +881,7 @@
             </div>
           {/if}
           <div class="grid2">
-            <label for="inf" title="fill the PDF's filled shapes (in these colours) as well as drawing round them, like a 3D printer's infill">Infill</label>
+            <label for="inf" title="fill the {docKind}'s filled shapes (in these colours) as well as drawing round them, like a 3D printer's infill">Infill</label>
             <div class="row">
               <select id="inf" value={ink.infill?.pattern ?? "none"}
                 onchange={(e) => (ink.infill = e.target.value === "none" ? null : { pct: 100, ...(ink.infill ?? {}), pattern: e.target.value })}>
@@ -908,7 +910,7 @@
                 <button class="chip" title="remove {h}" onclick={() => togglePick(h)}><span class="sw" style="background:{h}"></span>{h} ✕</button>
                 {#if pdfFills.length && !pdfFills.includes(h)}
                   {@const n = nearestFill(h)}
-                  <button class="link small" title="{h} isn't one of the PDF's colours: swap it for the nearest that is" onclick={() => swapPick(h, n)}>
+                  <button class="link small" title="{h} isn't one of the {docKind}'s colours: swap it for the nearest that is" onclick={() => swapPick(h, n)}>
                     → <span class="sw" style="background:{n}"></span>{n}</button>
                 {/if}
               {:else}
@@ -916,12 +918,12 @@
               {/each}
             </div>
             {#if pdfFills.length}
-              <div class="palette" aria-label="the PDF's colours">
+              <div class="palette" aria-label="the {docKind}'s colours">
                 {#each pdfFills as c}
                   <button class="swatch" class:on={ink.picks.includes(c)} style="background:{c}" title="{c}: exactly the areas filled with it"
                     aria-label="pick {c}" onclick={() => togglePick(c)}></button>
                 {/each}
-                <span class="muted small">the PDF's own colours: each takes exactly the areas filled with it</span>
+                <span class="muted small">the {docKind}'s own colours: each takes exactly the areas filled with it</span>
               </div>
             {:else if image.colours?.length}
               <div class="palette" aria-label="the picture's main colours">
@@ -953,7 +955,7 @@
                 <span class="small muted">{ink.tol}</span>
               </div>
             {/if}
-            <p class="muted small">{onlyFills ? "Exactly the PDF's areas in these colours." : ink.exact ? "Only these colours, near enough." : "Each picked colour takes in its lighter tints too."}
+            <p class="muted small">{onlyFills ? `Exactly the ${docKind}'s areas in these colours.` : ink.exact ? "Only these colours, near enough." : "Each picked colour takes in its lighter tints too."}
               Pens that draw the whole picture leave picked colours out.</p>
           </div>
         {/if}
