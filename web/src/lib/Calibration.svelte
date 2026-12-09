@@ -26,6 +26,15 @@
   const f = $derived(c?.fit);
   const before = $derived(c?.before ?? {});
   const fmtM = (m) => (m ? m.map((q) => `(${q[0]}, ${q[1]})`).join(" ") : "?");
+
+  // The speed test: a short line per speed, top half before a fast workout and bottom half after.
+  const t = $derived(c?.speed);
+  const marking = $derived(c?.phase === "marking");
+  const testing = $derived(t?.phase === "running");
+  async function speedTest() {
+    if (!confirm("Start the speed test?\n\nFor each speed the plotter draws half a short line, drives hard across the board, then comes back and draws the other half. It takes several minutes. Paper must cover the grid area, and the pen position must be right.")) return;
+    await call("speedtest");
+  }
 </script>
 
 <section>
@@ -37,7 +46,7 @@
     {#if c?.phase === "applied"}<p class="small">Applied {new Date(c.applied * 1000).toLocaleString()}: worst miss now {c.fit?.worst} mm.</p>{/if}
     {#if c?.error}<p class="warn small">Last run: {c.error}.</p>{/if}
     <div class="row">
-      <button class="primary" disabled={!free} onclick={start}>Start 9-point calibration</button>
+      <button class="primary" disabled={!free || testing} onclick={start}>Start 9-point calibration</button>
       {#if !live.connected}<span class="muted small">the plotter isn't connected</span>
       {:else if live.spool.phase !== "idle"}<span class="muted small">a job is printing</span>{/if}
     </div>
@@ -80,6 +89,37 @@
       </p>
       {#if f.worst > 3}<p class="warn small">Some points still miss by over 3 mm: check those measurements.</p>{/if}
     {/if}
+  {/if}
+
+  <h4>Speed test</h4>
+  {#if testing}
+    <p class="small">Testing {t.speeds[t.at] ?? t.speeds.at(-1)} mm/s ({Math.min(t.at + 1, t.speeds.length)} of {t.speeds.length})…</p>
+    <button class="danger" onclick={() => call("cancel")}>Stop</button>
+  {:else}
+    <p class="muted small">Finds how fast this plotter can go without losing steps. For each speed it draws the top half of a
+      short line, drives hard across the board at that speed, comes back slowly and draws the bottom half. Run it after
+      calibrating, on paper over the grid area.</p>
+    {#if t?.error}<p class="warn small">Last run: {t.error}.</p>{/if}
+    {#if t?.results?.length}
+      <p class="small">The lines go left to right from the slowest. A straight, unbroken line means nothing slipped; a
+        sideways jog or a gap between the halves means steps were lost. Pick the fastest straight one: travel moves will
+        use it from now on, and pens shouldn't draw faster than it.</p>
+      <table class="small">
+        <thead><tr><th>line</th><th>speed</th><th>took</th><th></th></tr></thead>
+        <tbody>
+          {#each t.results as r, i (r.speed)}
+            <tr>
+              <td>{i + 1}</td>
+              <td>{r.speed} mm/s</td>
+              <td class={r.kept_up ? "muted" : "warn"}>{r.took_s} s{r.kept_up ? "" : ` (expected ${r.expect_s} s: it never really reached this speed)`}</td>
+              <td><button class:primary={t.picked === r.speed} disabled={!live.connected} onclick={() => call("speedpick", { speed: r.speed }, `Travel speed set to ${r.speed} mm/s`)}>
+                {t.picked === r.speed ? "Picked" : "Fastest straight"}</button></td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+    <button disabled={!free || marking} onclick={speedTest}>{t?.results?.length ? "Run the speed test again" : "Run the speed test"}</button>
   {/if}
 </section>
 

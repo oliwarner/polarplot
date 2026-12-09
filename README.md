@@ -53,7 +53,7 @@ Polar Plot is the software for a **polargraph**: a pen hangs from two belts, a m
 
 - **No tape measure.** Right-click (or long-press) the board where the pen is and choose **The pen is here**. Set the paper corner from the pen position. The safe area, where the belts stay usefully tight, is drawn on the board, and jobs outside it are refused.
 - **Recover after a power cut.** When the plotter has lost track of the pen, a **Recover** tab opens by itself. Drive the belts directly (no position needed, no safety limits) to a target mark you set up once on the board, and press **It's at the target**: nothing to measure or type.
-- **Calibration.** A 9-point cycle in Settings: the plotter draws crosses, you measure them, and it corrects its motor positions and belt scale.
+- **Calibration.** A 9-point cycle in Settings: the plotter draws crosses, you measure them, and it corrects its motor positions and belt scale. A speed test then draws a line per speed, half before and half after a hard workout across the board, so you can see the fastest speed that loses no steps.
 - **Pen lift tuning.** Nudge the servo a degree at a time from the Control tab to find where the nib touches and where it clears, then save the up and down positions. Each pen preset can add extra lift.
 - **A cradle to come home to.** Optionally, add a cup on the board for the gondola to park in, after each job if you like. While parked, the position survives power cuts. If it's ever lost, sit the gondola in the cup and press a button, with nothing to measure. See [the hardware guide](hardware/README.md#resting-cradle-optional).
 - **Box canvases.** Give the paper a thickness and the belt lengths are corrected for a surface standing off the board.

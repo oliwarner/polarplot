@@ -8,6 +8,12 @@ best explain the step counts, and Apply sends them to the plotter (MOTORS, SCALE
 
 It ends by going back to the first point: if the step counts there differ from the first visit,
 steps were lost on the way and the measurements can't be trusted.
+
+The speed test finds how fast this plotter can move without losing steps. The step counts can't
+show that (they count the steps sent, not where the motors went), so it's done with ink: for each
+speed it draws the top half of a short vertical line, runs hard back and forth across the board at
+that speed, comes back slowly and draws the bottom half. A straight line means nothing slipped;
+a jog or gap between the halves means steps were lost. You pick the fastest straight one.
 """
 import asyncio
 import importlib.util
@@ -26,6 +32,11 @@ _spec.loader.exec_module(calfit)
 
 CROSS_MM = 4.0
 SPEED = 40          # mm/s between points
+TEST_SPEEDS = (40, 60, 80, 100, 120, 140)   # mm/s; only those the firmware allows (STATUS max_speed)
+TEST_ROUNDS = 2     # laps of the workout (4 long legs each) per speed
+TEST_TICK = 10.0    # mm: each half of a test line
+TEST_GAP = 25.0     # mm between test lines
+TEST_ACCEL = 300.0  # mm/s^2: the firmware planner's (server.py ACCEL_MM_S2), for the expected time
 
 
 def grid(board, motors):
@@ -37,6 +48,24 @@ def grid(board, motors):
     pts = [(x, y) for y in ys for x in xs]
     ok = pm.safe_array(motors, np.array([p[0] for p in pts], float), np.array([p[1] for p in pts], float))
     return [p for p, good in zip(pts, ok) if good]
+
+
+def leg_time(d, v, a=TEST_ACCEL):
+    """Seconds for a move of d mm that starts and ends at rest, at top speed v and acceleration a."""
+    return d / v + v / a if d > v * v / a else 2 * math.sqrt(d / a)
+
+
+def test_layout(pts, speeds):
+    """Where the speed test draws: a row of short lines across the middle of the calibration grid,
+    and a workout of long legs between its corners (both motors, both ways, big load changes)."""
+    xs, ys = sorted({p[0] for p in pts}), sorted({p[1] for p in pts})
+    mid = ys[len(ys) // 2]
+    gap = min(TEST_GAP, (xs[-1] - xs[0]) / max(1, len(speeds) - 1))
+    x0 = (xs[0] + xs[-1]) / 2 - gap * (len(speeds) - 1) / 2
+    stations = [[round(x0 + i * gap, 1), round(mid, 1)] for i in range(len(speeds))]
+    tl, br = min(pts, key=lambda p: p[0] + p[1]), max(pts, key=lambda p: p[0] + p[1])
+    tr, bl = max(pts, key=lambda p: p[0] - p[1]), min(pts, key=lambda p: p[0] - p[1])
+    return stations, [list(p) for p in (tl, br, tr, bl)]
 
 
 class Calibration:
@@ -95,7 +124,7 @@ class Calibration:
             raise RuntimeError("not enough of the grid is inside the safe area")
         self.s = {"points": [{"name": f"P{i + 1}", "cmd": list(p), "steps": None, "xy": None} for i, p in enumerate(pts)],
                   "phase": "marking", "at": 0, "started": time.time(), "grid": pts, "fit": None, "drift": None,
-                  "before": {k: s.get(k) for k in ("motors", "steps_per_mm", "fw")}}
+                  "before": {k: s.get(k) for k in ("motors", "steps_per_mm", "fw")}, "speed": self.s.get("speed")}
         self.stop_req = False
         self.task = asyncio.create_task(self._run())
         await self._changed()
@@ -133,6 +162,7 @@ class Calibration:
             await self._changed()
 
     async def cancel(self):
+        testing = (self.s.get("speed") or {}).get("phase") == "running"
         if self.busy():
             self.stop_req = True
             await self.hub.cmd("STOP", "LIFT UP")
@@ -140,7 +170,86 @@ class Calibration:
                 await asyncio.wait_for(self.task, 5)
             except Exception:  # noqa
                 pass
-        self.s["phase"] = "idle"
+        if not testing:                                      # stopping a speed test leaves the crosses be
+            self.s["phase"] = "idle"
+        await self._changed()
+
+    # ------------------------------------------------------------ speed test
+    async def speed_start(self):
+        if self.busy():
+            raise RuntimeError("calibration is already running")
+        s = await self._status()
+        if not s.get("pen"):
+            raise RuntimeError("the plotter doesn't know where the pen is: set the pen position first")
+        top = s.get("max_speed") or 100           # firmware from before max_speed: its cap was 100 mm/s
+        speeds = [v for v in TEST_SPEEDS if v <= top + 0.5]
+        if speeds[-1] < top - 5:
+            speeds.append(int(top))
+        pts = grid(self.hub.settings["board"], self.hub.link.motors())
+        if len(pts) < 6:
+            raise RuntimeError("not enough of the grid is inside the safe area")
+        stations, corners = test_layout(pts, speeds)
+        self.s["speed"] = {"phase": "running", "at": 0, "speeds": speeds, "stations": stations, "corners": corners,
+                           "results": [], "started": time.time(), "max_speed": top, "picked": None}
+        self.stop_req = False
+        self.task = asyncio.create_task(self._speed_run())
+        await self._changed()
+
+    async def _speed_run(self):
+        t = self.s["speed"]
+        corners = t["corners"]
+        legs = [(corners[k], corners[(k + 1) % 4]) for k in range(4)] * TEST_ROUNDS
+        try:
+            await self._cmd("LIFT UP")
+            for i, (v, (sx, sy)) in enumerate(zip(t["speeds"], t["stations"])):
+                t["at"] = i
+                await self._changed()
+                await self._cmd(f"GOTO {sx:g} {sy - TEST_TICK:g} {SPEED}")      # top half, drawn slowly
+                await self._idle()
+                await asyncio.sleep(0.4)
+                await self._cmd("LIFT DOWN")
+                await self._cmd(f"GOTO {sx:g} {sy:g} 8")
+                await self._cmd("LIFT UP")
+                await self._cmd(f"GOTO {corners[0][0]:g} {corners[0][1]:g} {SPEED}")
+                await self._idle()
+                t0 = time.monotonic()                                        # the workout, at full speed
+                for _, (x, y) in legs:
+                    await self._cmd(f"GOTO {x:g} {y:g} {v:g}")
+                await self._idle()
+                took = time.monotonic() - t0
+                expect = sum(leg_time(math.dist(a, b), v) for a, b in legs)
+                await self._cmd(f"GOTO {sx:g} {sy:g} 20")                    # back slowly, bottom half
+                await self._idle()
+                await asyncio.sleep(0.4)
+                await self._cmd("LIFT DOWN")
+                await self._cmd(f"GOTO {sx:g} {sy + TEST_TICK:g} 8")
+                await self._cmd("LIFT UP")
+                await self._idle()
+                t["results"].append({"speed": v, "expect_s": round(expect, 1), "took_s": round(took, 1),
+                                     "kept_up": took <= expect * 1.2 + 1.0})
+            t["at"] = len(t["speeds"])
+            t["phase"] = "done"
+        except asyncio.CancelledError:
+            t["phase"] = "idle"
+            t["error"] = "stopped"
+        except Exception as e:  # noqa
+            t["phase"] = "idle"
+            t["error"] = str(e)
+        finally:
+            await self._changed()
+
+    async def speed_pick(self, v):
+        """The fastest straight line: travel at that speed from now on (new jobs; drawing speed is
+        the pens' business, but they shouldn't go faster than this either)."""
+        t = self.s.get("speed")
+        if not t or not t.get("results"):
+            raise RuntimeError("run the speed test first")
+        v = float(v)
+        if v not in [r["speed"] for r in t["results"]]:
+            raise RuntimeError(f"{v:g} mm/s wasn't tested")
+        t["picked"] = v
+        self.hub.settings.update({"feeds": {"travel": int(v * 60)}, "speed_limit": v})
+        await self.hub.broadcast({"type": "settings", "settings": self.hub.settings.data})
         await self._changed()
 
     # ------------------------------------------------------------ measuring and fitting

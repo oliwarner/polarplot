@@ -97,6 +97,7 @@ DEFAULTS = {
     "last_pen": None,
     "pen_presets": {},              # the user's pens (and changes to the built-in ones): see pen_presets()
     "jog": {"speed": 25.0, "move": 40.0},     # mm/s: jogging, and Go to / Move here
+    "speed_limit": None,            # mm/s: the fastest the calibration speed test drew cleanly (None = not tested)
     # the resting cradle (a cup the gondola sits in): the firmware keeps its position; park after each job?
     # enabled: there is a cradle (until then the Control tab doesn't offer it and jobs never park)
     "cradle": {"enabled": False, "auto_park": False, "slack": 5.0, "pen_change": True},
