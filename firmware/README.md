@@ -99,7 +99,7 @@ Connect to TCP port 2323 and send one command per line. Every line gets exactly 
 
 | | |
 |---|---|
-| `G0 X Y [F]` / `G1 X Y [F]` | travel / draw, F in mm/min |
+| `G0 X Y [F]` / `G1 X Y [F]` | travel / draw, F in mm/min (standard G-code; the hub and the app use mm/s and convert) |
 | `G90` / `G91` | absolute / relative |
 | `G20` / `G21` | inches / mm |
 | `G4 P<ms>` | pause |

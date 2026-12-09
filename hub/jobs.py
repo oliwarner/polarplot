@@ -7,6 +7,8 @@ import time
 import uuid
 from pathlib import Path
 
+from hub.config import migrate_speeds
+
 STATES = ("draft", "printing", "paused", "done", "stopped", "interrupted", "failed")
 RESUMABLE = ("stopped", "interrupted", "failed")
 
@@ -33,6 +35,8 @@ class JobStore:
                 except ValueError:
                     pass
         for job in self.jobs.values():
+            if migrate_speeds(job):            # pens' speeds from mm/min to mm/s (the same real speed)
+                self.save(job, touch=False)
             if job["state"] == "queued":       # from before there was no queue: back to a draft
                 job["state"] = "draft"
                 job.pop("order", None)

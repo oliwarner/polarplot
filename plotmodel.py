@@ -17,10 +17,10 @@ PEN_DELAY = 0.26   # seconds per pen up/down (the firmware eases the servo: SERV
 
 
 class Program:
-    def __init__(self, paths, width, height, feed, travel, pen_mm=0.5):
+    def __init__(self, paths, width, height, speed, travel, pen_mm=0.5):     # speeds in mm/s
         self.paths = [np.asarray(p, float) for p in paths if len(p) >= 2]
         self.W, self.H, self.pen_mm = float(width), float(height), pen_mm
-        self.ops = ig.program_ops(self.paths, feed, travel)
+        self.ops = ig.program_ops(self.paths, speed, travel)
         self.lines = [ig.op_text(o) for o in self.ops]
         n = len(self.ops)
         self.end_t = np.zeros(n)

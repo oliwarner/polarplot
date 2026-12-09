@@ -50,11 +50,11 @@ def decode_image(data):
 
 DEFAULT_PARAMS = dict(mode="hatch", width=150.0, height=200.0, margin=5.0, pen=1.5, levels=4, layers=3,
                       spacing=None, blur=1.5, simplify=1.0, min_len=3.0, amplitude=None, contrast=True,
-                      invert=False, feed=1800, travel=3600, rotate=0, colors=1, inks=None, match_pens=False,
+                      invert=False, speed=30.0, travel_speed=60.0, rotate=0, colors=1, inks=None, match_pens=False,
                       stretch=False, trim=False, threshold=None, drawing=None, crop=None, media=None, cutout=False)
 # style settings an ink may set for itself ("" or missing = the job's)
 INK_KEYS = ("mode", "width", "spacing", "angle", "levels", "layers", "amplitude", "blur", "simplify", "min_len",
-            "threshold", "feed", "bleed", "type")
+            "threshold", "speed", "bleed", "type")
 ROTATIONS = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}
 
 
@@ -883,16 +883,16 @@ def generate(image_path, params, center_mm):
         prof = ink.get("profile") if isinstance(ink.get("profile"), dict) else None
         if prof:
             width, bleed = _num(prof.get("width"), 0.4), _num(prof.get("bleed"), 0.0)
-            feed = int(_num(ink.get("feed"), _num(prof.get("feed"), float(p["feed"]))))
+            speed = _num(ink.get("speed"), _num(prof.get("speed"), float(p["speed"])))
         else:
             kind = PEN_TYPES.get(ink.get("type") or "", {})
             width = _num(ink.get("width"), kind.get("width", float(p["pen"])))
             bleed = _num(ink.get("bleed"), kind.get("bleed", 0.0))
-            feed = int(_num(ink.get("feed"), float(p["feed"])))
+            speed = _num(ink.get("speed"), float(p["speed"]))
         # the paper type it'll be printed on: ink spreads more or less than on printer paper, dries slower or faster
         med = p.get("media") if isinstance(p.get("media"), dict) else {}
         bleed *= float(med.get("bleed", 1.0))
-        line_w = pen_line_width(width, bleed, feed)      # what it leaves on paper: spacing follows this
+        line_w = pen_line_width(width, bleed, speed)     # what it leaves on paper: spacing follows this
         # spacing: the ink's own, else the job's - unless this pen has its own width (then auto from it)
         spacing = ink.get("spacing")
         if spacing in (None, "") and not own_width and not prof:
@@ -985,16 +985,16 @@ def generate(image_path, params, center_mm):
                             if prof and _num(prof.get("dot"), 0.0) else {})})
         elif not pens[tool]["name"] and ink.get("name"):
             pens[tool]["name"] = ink["name"].strip()
-        chunks.append((tool, paths, ink["_i"], xf.get("stroke_mm"), feed))
+        chunks.append((tool, paths, ink["_i"], xf.get("stroke_mm"), speed))
 
-    feed, travel = int(p["feed"]), int(p["travel"])
+    speed, travel = float(p["speed"]), float(p["travel_speed"])       # mm/s
     # lines, shapes and lettering drawn on top of the picture (hub/drawing.py), in the picture's own
     # mm (they move with it): one more pass, with its own pen, after the picture's
     drawn = None
     doc = p.get("drawing")
     if isinstance(doc, dict) and doc.get("shapes"):
         from hub import drawing as dw
-        dpaths, boxes, hints, dpen, dfeed = dw.doc_paths(doc, {"draw": feed, "travel": travel})
+        dpaths, boxes, hints, dpen, dspeed = dw.doc_paths(doc, {"draw": speed, "travel": travel})
         drawn = {"boxes": boxes, "hints": hints}
         if dpaths:
             key = (dpen["color"], round(dpen["width"], 2), dpen["type"])
@@ -1002,19 +1002,19 @@ def generate(image_path, params, center_mm):
             if tool is None:
                 tool = len(pens)
                 pens.append(dpen)
-            chunks.append((tool, dpaths, "drawing", None, dfeed))
+            chunks.append((tool, dpaths, "drawing", None, dspeed))
     multi = len(pens) > 1
     out = ["G90", "M5"]
     ranges, n = [], 0           # [ink index, first stroke, end, stroke width (mm) if measured]: one pen alone
-    for tool, paths, ink_i, stroke_mm, ink_feed in chunks:
+    for tool, paths, ink_i, stroke_mm, ink_speed in chunks:
         if multi:
             out.append(f"M6 T{tool}")
-        body = ig.program_ops(paths, ink_feed, travel)[2:-2]           # without the G90/M5 head and the return home
+        body = ig.program_ops(paths, ink_speed, travel)[2:-2]           # without the G90/M5 head and the return home
         out += [ig.op_text(o) for o in body]
         k = sum(1 for q in paths if len(q) >= 2)                   # one stroke per path (see program_ops)
         ranges.append([ink_i, n, n + k, round(stroke_mm, 2) if stroke_mm else None])
         n += k
-    out += [ig.op_text(("G0", 0.0, 0.0, travel)), "M5"]
+    out += [ig.op_text(o) for o in ig.program_ops([], speed, travel)[2:]]   # home, pen up
     if not pens:
         pens = [{"color": INK_DARK, "width": round(float(p["pen"]), 2), "name": ""}]
     return "\n".join(out), {"palette": palette, "pens": pens, "inks": ranges, "drawing": drawn}

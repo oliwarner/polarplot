@@ -75,6 +75,7 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 - **Wi-Fi hiccups freeze the plotter for a moment.** After a pause, the motion code ramps back up to speed instead of resuming at full speed, because a loaded motor that restarts abruptly loses steps. Keep that behaviour.
 - **Currents and speed caps are hard-won.** The comments next to `RUN_RMS_MA`, `HOLD_RMS_MA` and `MAX_STEPS_S` record what went wrong at lower values (slipping belts, lost steps). Don't lower them casually.
 - **The drivers switch chopper mode by speed.** `CHOP_MODE = "hybrid"`: stealthChop (quiet, but weak and easily upset at speed) below `HYBRID_MM_S`, spreadCycle above, via the TMC2209's TPWMTHRS register. `CHOP` changes it at runtime and saves it. Anything that reconfigures a driver should end with `configure()`, which puts the saved mode back.
+- **Speeds are mm/s, except in G-code.** Settings, pens, jobs, the API and the UI all use mm/s. G-code's F is mm/min (that's what F means), so convert only where G-code is written (`config.gcode_f`, `img2gcode.program_ops`) or read. Old mm/min values are migrated on load (`config.migrate_speeds`).
 - **StallGuard homing is experimental.** It needs stealthChop (so `homing.py` forces it, whatever `CHOP` says), it's noisy at low speed, and driving into the belt stops is loud. Don't make it part of any automatic flow.
 
 ### Hub

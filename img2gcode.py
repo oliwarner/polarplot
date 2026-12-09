@@ -1532,9 +1532,11 @@ def build_paths(gray, width, height, mode="hatch", margin=0.0, pen=0.5, levels=4
     return (mm if (keep_all or in_order) else order_paths(mm, reverse=not one_way)), xf
 
 
-def program_ops(paths, feed, travel):
-    """Paths -> list of op tuples: ('G0',x,y,f) ('G1',x,y,f) ('M3',) ('M5',) ('G90',)"""
+def program_ops(paths, speed, travel):
+    """Paths -> list of op tuples: ('G0',x,y,f) ('G1',x,y,f) ('M3',) ('M5',) ('G90',).
+    speed (drawing) and travel (pen up) are mm/s; f in the ops is G-code's F, mm/min."""
     r = lambda v: round(float(v), 2)
+    feed, travel = int(round(float(speed) * 60)), int(round(float(travel) * 60))
     ops = [("G90",), ("M5",)]
     for p in paths:
         if len(p) < 2:
@@ -1596,8 +1598,8 @@ def main():
     ap.add_argument("--no-contrast", action="store_true", help="skip CLAHE contrast boost")
     ap.add_argument("--invert", action="store_true", help="draw light areas (e.g. white chalk on dark)")
     ap.add_argument("--max-px", type=int, default=1200, help="working resolution")
-    ap.add_argument("--feed", type=int, default=2000, help="drawing feed, mm/min")
-    ap.add_argument("--travel", type=int, default=4000, help="pen-up feed, mm/min")
+    ap.add_argument("--speed", type=float, default=30.0, help="drawing speed, mm/s")
+    ap.add_argument("--travel", type=float, default=60.0, help="pen-up speed, mm/s")
     ap.add_argument("--preview", default=None, help="write a PNG preview here")
     a = ap.parse_args()
 
@@ -1608,11 +1610,11 @@ def main():
                         a.amplitude, center, threshold=a.threshold)
     draw = sum(path_length(p) for p in mm)
     travel = sum(math.dist(mm[i][-1], mm[i + 1][0]) for i in range(len(mm) - 1)) if mm else 0
-    write_gcode(program_ops(mm, a.feed, a.travel), a.out, f"{a.mode} {a.width}x{a.height}mm")
+    write_gcode(program_ops(mm, a.speed, a.travel), a.out, f"{a.mode} {a.width}x{a.height}mm")
     if a.preview:
         write_preview(mm, a.width, a.height, a.preview)
 
-    est = draw / a.feed * 60 + travel / a.travel * 60
+    est = draw / a.speed + travel / a.travel
     print(f"{len(mm)} strokes, {draw/1000:.1f} m drawn, {travel/1000:.1f} m travel, "
           f"~{est/60:.0f} min at ideal speed -> {a.out}")
 

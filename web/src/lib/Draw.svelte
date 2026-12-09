@@ -9,9 +9,9 @@
 
   const doc0 = editJob?.source?.doc;
   let name = $state(editJob?.name ?? "");
-  let pen = $state(doc0?.pen ?? { type: "fineliner", width: 0.4, bleed: 0.05, feed: "", color: "#232629", name: "",
+  let pen = $state(doc0?.pen ?? { type: "fineliner", width: 0.4, bleed: 0.05, speed: "", color: "#232629", name: "",
     ...(live.settings?.last_pen ? { type: live.settings.last_pen.type ?? "fineliner", width: live.settings.last_pen.width ?? 0.4,
-      bleed: live.settings.last_pen.bleed ?? 0, feed: live.settings.last_pen.feed ?? "", color: live.settings.last_pen.color ?? "#232629" } : {}) });
+      bleed: live.settings.last_pen.bleed ?? 0, speed: live.settings.last_pen.speed ?? "", color: live.settings.last_pen.color ?? "#232629" } : {}) });
   let gen = $state(null);
   let busy = $state(false);
 
