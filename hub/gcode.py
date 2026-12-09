@@ -16,6 +16,9 @@ PEN_S = 0.26               # pen servo time per M3/M5 (eased: ~0.25 s down, ~0.1
 ARC_SEG_MM = 0.8           # arcs are cut into chords about this long
 
 _WORD = re.compile(r"([A-Za-z])\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)")
+# the hub's own drawing lines, exactly as img2gcode.op_text writes them: most of every job, so they
+# skip the general parser (a One line drawing is 150,000 of them)
+_OWN_G1 = re.compile(r"G1 X(-?\d+\.\d+) Y(-?\d+\.\d+) F(\d+)$")
 
 
 def _strip_comments(line):
@@ -145,7 +148,20 @@ def normalise(text, flip_y=False, z_down_below=0.0):
             warnings.append(msg)
 
     for ln, line in enumerate(text.splitlines(), 1):
-        words = [(l.upper(), float(v)) for l, v in _WORD.findall(_strip_comments(line))]
+        own = _OWN_G1.match(line)
+        if own:                               # what the general path below does with such a line
+            motion = 1
+            feed = float(own[3]) * unit
+            nx, ny = float(own[1]) * unit, float(own[2]) * unit
+            if not absolute:
+                nx, ny = x + nx, y + ny
+            raw.append(("G1", nx, ny, feed))
+            x, y = nx, ny
+            continue
+        if ";" not in line and "(" not in line:
+            words = [(l.upper(), float(v)) for l, v in _WORD.findall(line)]
+        else:
+            words = [(l.upper(), float(v)) for l, v in _WORD.findall(_strip_comments(line))]
         if not words:
             continue
         vals, gs, ms = {}, [], []

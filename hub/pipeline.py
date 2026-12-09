@@ -10,13 +10,16 @@ The usual styles (hatch, contour, halftone, fuzz, centreline) turn that grey map
 can override any of the job's style settings. Inks are drawn in order; a pen change between them is
 an `M6 T<n>` line (n indexes the job's pens).
 """
+import hashlib
+import os
+import pickle
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 import img2gcode as ig
-from hub.config import PEN_TYPES, pen_line_width
+from hub.config import DATA_DIR, PEN_TYPES, pen_line_width
 
 MAX_PX = 1200
 MAX_COLOURS = 8
@@ -644,18 +647,72 @@ def content_box(img, pad=0.01):
     return [int(max(0, x0 - m)), int(max(0, y0 - m)), int(min(w, x1 + m)), int(min(h, y1 + m))]
 
 
+# Lines for a pen are kept on disk, keyed by the exact picture they were made from and every setting
+# that shapes them: the editor regenerates on any change (a pen's name or colour, the paper, a second
+# pen), and most changes leave most pens' lines as they were. On disk, not in memory, so that both
+# worker processes share it. Only the last PATH_CACHE_KEEP sets are kept.
+PATH_CACHE = Path(os.environ.get("POLARPLOT_CACHE", DATA_DIR / "cache" / "paths"))
+PATH_CACHE_KEEP = 64
+
+
+def cached_paths(gray, **kw):
+    """ig.build_paths(gray, **kw), remembered."""
+    if kw.get("fine") is not None:                   # a PDF's fills, rendered on demand: not a plain value
+        return ig.build_paths(gray, **kw)
+    if kw.get("mode") != "radial":
+        kw = dict(kw, center_mm=None)                # only radial uses it; it moves with the paper
+    h = hashlib.blake2b(digest_size=20)
+    h.update(repr((gray.shape, str(gray.dtype), sorted(kw.items()))).encode())
+    h.update(np.ascontiguousarray(gray).tobytes())
+    f = PATH_CACHE / (h.hexdigest() + ".pkl")
+    try:
+        with open(f, "rb") as fh:
+            out = pickle.load(fh)
+        os.utime(f)
+        return out
+    except (OSError, EOFError, pickle.UnpicklingError, ValueError):
+        pass
+    out = ig.build_paths(gray, **kw)
+    try:
+        PATH_CACHE.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix(".%d.tmp" % os.getpid())
+        with open(tmp, "wb") as fh:
+            pickle.dump(out, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, f)
+        old = sorted(PATH_CACHE.glob("*.pkl"), key=lambda q: q.stat().st_mtime)
+        for q in old[:-PATH_CACHE_KEEP]:
+            q.unlink(missing_ok=True)
+    except OSError:
+        pass                                         # a cache: never worth failing a drawing over
+    return out
+
+
 def cut_out(image_path, img):
     """The picture with everything but its subject faded to white (hub/cutout.py)."""
     from hub import cutout                          # only loaded (and the model fetched) when asked for
     return cutout.on_paper(img, cutout.cached_mask(image_path, img))
 
 
-def subject_box(image_path):
-    """content_box of the picture once its subject is cut out: what Trim will keep."""
-    img = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+def subject_info(image_path):
+    """The picture with its subject cut out: what Trim will keep of it (content_box), and its main
+    colours (palette_of), for picking colours from the subject alone."""
+    img = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
     if img is None:
         raise ValueError("image not found")
-    return content_box(cut_out(image_path, img))
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[:, :, :3]
+    cut = cut_out(image_path, img)
+    return {"trim": content_box(cut), "colours": palette_of(cut)}
+
+
+def subject_png(image_path):
+    """The cut-out picture as PNG bytes (to pick colours from)."""
+    img = cv2.imread(str(image_path), cv2.IMREAD_UNCHANGED)
+    if img is None:
+        raise ValueError("image not found")
+    if img.ndim == 3 and img.shape[2] == 4:
+        img = img[:, :, :3]
+    return cv2.imencode(".png", cut_out(image_path, img))[1].tobytes()
 
 
 def stretch_to(gray, w_mm, h_mm):
@@ -902,7 +959,7 @@ def generate(image_path, params, center_mm):
                     fill_pattern=pat if pat in ("waves", "zigzag", "dots") else "lines", edge_drawn=True)
                 paths = fill + paths
         else:
-            paths, xf = ig.build_paths(
+            paths, xf = cached_paths(
                 gray, width=float(p["width"]), height=float(p["height"]), mode=mode, margin=float(p["margin"]),
                 pen=line_w, levels=int(_num(ink.get("levels"), p["levels"])), layers=hatch_layers,
                 spacing=float(spacing) if spacing not in (None, "") else None, blur=_num(ink.get("blur"), float(p["blur"])),

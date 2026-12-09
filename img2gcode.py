@@ -1286,16 +1286,28 @@ def _stipple(dark, spacing_px, max_points, seed=1, iters=10, gamma=None):
 def _neighbours(pts, w, h):
     """Each point's Delaunay neighbours: the only links a short, uncrossed tour needs to consider.
     pts must be distinct (float32)."""
+    pts = np.ascontiguousarray(pts, np.float32)
     sub = cv2.Subdiv2D((-2, -2, int(w) + 4, int(h) + 4))
     sub.insert([(float(x), float(y)) for x, y in pts])
-    key = {(float(x), float(y)): i for i, (x, y) in enumerate(pts.astype(np.float32))}
-    nb = [set() for _ in range(len(pts))]
-    for x1, y1, x2, y2 in sub.getEdgeList():
-        a, b = key.get((float(x1), float(y1))), key.get((float(x2), float(y2)))
-        if a is not None and b is not None:
-            nb[a].add(b)
-            nb[b].add(a)
-    return [list(s) for s in nb]
+    e = np.asarray(sub.getEdgeList(), np.float32).reshape(-1, 4)
+    # find each end among the points by its exact float32 bits (the subdivision keeps them as given)
+    bits = lambda xy: (xy[:, 0].view(np.uint32).astype(np.uint64) << np.uint64(32)) | xy[:, 1].view(np.uint32)
+    key = bits(pts)
+    order = np.argsort(key)
+    sk = key[order]
+
+    def find(xy):
+        k = bits(np.ascontiguousarray(xy))
+        i = np.clip(np.searchsorted(sk, k), 0, len(sk) - 1)
+        return np.where(sk[i] == k, order[i], -1)
+    a, b = find(e[:, :2]), find(e[:, 2:])
+    ok = (a >= 0) & (b >= 0) & (a != b)
+    src = np.concatenate([a[ok], b[ok]])
+    dst = np.concatenate([b[ok], a[ok]])
+    pair = np.unique(src * len(pts) + dst)                    # each link once each way round
+    src, dst = pair // len(pts), pair % len(pts)
+    cuts = np.searchsorted(src, np.arange(1, len(pts)))
+    return [x.tolist() for x in np.split(dst, cuts)]
 
 
 def _hilbert_order(pts, size):
@@ -1374,27 +1386,29 @@ def _two_opt(pts, tour, nbrs, passes=6):
 
 
 def _catmull(p, step):
-    """A smooth curve through every point (centripetal Catmull-Rom), sampled about every `step`."""
+    """A smooth curve through every point (centripetal Catmull-Rom), sampled about every `step`.
+    Every segment at once, in numpy: a loop per segment took half of One line's time."""
     if len(p) < 3:
         return p
     q = np.vstack([p[0] * 2 - p[1], p, p[-1] * 2 - p[-2]]).astype(np.float64)
-    out = [q[1:2]]
-    for k in range(1, len(q) - 2):
-        p0, p1, p2, p3 = q[k - 1], q[k], q[k + 1], q[k + 2]
-        seg = math.hypot(*(p2 - p1))
-        m = max(1, int(math.ceil(seg / step)))
-        t0 = 0.0
-        t1 = t0 + max(math.hypot(*(p1 - p0)), 1e-6) ** 0.5
-        t2 = t1 + max(seg, 1e-6) ** 0.5
-        t3 = t2 + max(math.hypot(*(p3 - p2)), 1e-6) ** 0.5
-        tt = np.linspace(t1, t2, m + 1)[1:, None]
-        a1 = (t1 - tt) / (t1 - t0) * p0 + (tt - t0) / (t1 - t0) * p1
-        a2 = (t2 - tt) / (t2 - t1) * p1 + (tt - t1) / (t2 - t1) * p2
-        a3 = (t3 - tt) / (t3 - t2) * p2 + (tt - t2) / (t3 - t2) * p3
-        b1 = (t2 - tt) / (t2 - t0) * a1 + (tt - t0) / (t2 - t0) * a2
-        b2 = (t3 - tt) / (t3 - t1) * a2 + (tt - t1) / (t3 - t1) * a3
-        out.append((t2 - tt) / (t2 - t1) * b1 + (tt - t1) / (t2 - t1) * b2)
-    return np.vstack(out)
+    p0, p1, p2, p3 = q[:-3], q[1:-2], q[2:-1], q[3:]            # one row per segment p1 -> p2
+    knot = lambda a, b: np.maximum(np.hypot(*(b - a).T), 1e-6) ** 0.5
+    seg = np.hypot(*(p2 - p1).T)
+    m = np.maximum(1, np.ceil(seg / step).astype(np.int64))      # samples in each segment
+    k = np.repeat(np.arange(len(m)), m)                          # the segment each sample is in
+    j = np.arange(len(k)) - np.repeat(np.cumsum(m) - m, m) + 1   # 1..m within its segment
+    t1 = knot(p0, p1)[k]
+    t2 = t1 + knot(p1, p2)[k]
+    t3 = t2 + knot(p2, p3)[k]
+    tt = (t1 + (t2 - t1) * j / m[k])[:, None]
+    t0, t1, t2, t3 = 0.0, t1[:, None], t2[:, None], t3[:, None]
+    P0, P1, P2, P3 = p0[k], p1[k], p2[k], p3[k]
+    a1 = (t1 - tt) / (t1 - t0) * P0 + (tt - t0) / (t1 - t0) * P1
+    a2 = (t2 - tt) / (t2 - t1) * P1 + (tt - t1) / (t2 - t1) * P2
+    a3 = (t3 - tt) / (t3 - t2) * P2 + (tt - t2) / (t3 - t2) * P3
+    b1 = (t2 - tt) / (t2 - t0) * a1 + (tt - t0) / (t2 - t0) * a2
+    b2 = (t3 - tt) / (t3 - t1) * a2 + (tt - t1) / (t3 - t1) * a3
+    return np.vstack([q[1:2], (t2 - tt) / (t2 - t1) * b1 + (tt - t1) / (t2 - t1) * b2])
 
 
 def _blank_jumps(p, dark, spacing_px):
