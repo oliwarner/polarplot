@@ -17,7 +17,7 @@ polarplot setup --help >/dev/null
 
 # run the hub as an ordinary user, as it would be: its keys must land in that user's data folder
 useradd -m plotuser
-su plotuser -c 'polarplot hub > /tmp/hub.log 2>&1 &'
+HUB_PID=$(su plotuser -c 'polarplot hub > /tmp/hub.log 2>&1 & echo $!')
 ok=
 for i in $(seq 60); do
   if curl -fsS http://localhost:8080/api/state >/dev/null 2>&1; then ok=1; break; fi
@@ -29,7 +29,8 @@ curl -fsS http://localhost:8080/ | grep -qi "<html" || { echo "no web app at /" 
 test -f /home/plotuser/.local/share/polarplot/firmware/fw_key.py || { echo "no key in the user's data folder" >&2; exit 1; }
 test ! -e /opt/polarplot/firmware/fw_key.py || { echo "a key was written into /opt" >&2; exit 1; }
 su plotuser -c 'polarplot key' | grep -q "/home/plotuser/.local/share/polarplot/firmware/fw_key.py"
-pkill -f "python -m hub" || true
+kill "$HUB_PID" 2>/dev/null || true      # (minimal images have no pkill)
+sleep 1
 
 apt-get remove -y -qq polarplot >/dev/null
 test ! -e /opt/polarplot || { echo "/opt/polarplot left behind:"; find /opt/polarplot | head; exit 1; }
