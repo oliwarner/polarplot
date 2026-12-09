@@ -1,7 +1,9 @@
-# bringup.py - a gentle first test of freshly wired electronics, over USB. Nothing is installed:
-# from this folder, with MicroPython on the board and the motor supply switched on, run
+# bringup.py - a gentle first test of freshly wired electronics, over USB. Nothing is installed.
+# tools/setup_plotter.py runs it for you; by hand, from this folder, with MicroPython on the board and
+# the motor supply switched on:
 #
-#     mpremote mount . exec "import bringup"
+#     mpremote mount . exec "import bringup; bringup.run()"           drivers, servo and motors
+#     mpremote mount . exec "import bringup; bringup.run(False)"      drivers only: nothing moves
 #
 # It uses the pins, UART addresses and directions at the top of agent.py, so edit those first if your
 # wiring differs. Run it with the belts off the pulleys (or the gondola resting on something): the
@@ -131,7 +133,7 @@ def turn_each(bus, en):
         say("  Didn't turn but hummed or jittered? One of its coils is wired wrong.")
 
 
-def main():
+def run(motors=True):
     en = Pin(hw.PIN_EN, Pin.OUT, value=1)           # motors off while we look around
     say("polarplot bring-up: STEP/DIR A = GPIO %d/%d, B = GPIO %d/%d, EN = %d, UART TX/RX = %d/%d"
         % (hw.PIN_STEP_A, hw.PIN_DIR_A, hw.PIN_STEP_B, hw.PIN_DIR_B, hw.PIN_EN, hw.PIN_TX, hw.PIN_RX))
@@ -139,9 +141,13 @@ def main():
     bus = hw.Bus()
     if not check_drivers(bus):
         say("\nStopped before moving anything: fix the drivers first, then run this again.")
-        return
+        say("BRINGUP: drivers failed")
+        return False
+    say("BRINGUP: drivers ok")
     configure_gently(bus)
     say("  Set to %d mA, stealthChop, 1/%d microsteps." % (RUN_MA, hw.MICROSTEPS))
+    if not motors:
+        return True
     wiggle_servo()
     try:
         turn_each(bus, en)
@@ -149,6 +155,8 @@ def main():
         en.value(1)
     say("\nDone, and the motors are off. If everything moved as described, the electronics are good:"
         "\ncarry on with the first install in firmware/README.md.")
+    return True
 
 
-main()
+if __name__ == "__main__":
+    run()

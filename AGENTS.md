@@ -26,6 +26,7 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 | How a command is handled on the plotter | `firmware/server.py` `command()`; low-level machine commands are in `agent.py` `Agent.do()` |
 | Motion planning (look-ahead, ramps, step pulses) | `server.py` (queue and planner), `agent.py` `Plotter.move()` (pulses) |
 | Over-the-air updates and rollback | `server.py` `firmware()`, `fwsafe.py`, and on the hub side `hub/firmware.py` |
+| First install over USB (flash, wiring and network checks, key, install) | `tools/setup_plotter.py`, which runs `firmware/bringup.py` and `firmware/linktest.py` on the board through `mpremote mount` (neither is ever installed) |
 | Belt-stop homing (experimental) | `firmware/homing.py`, loaded only when `HOME` is sent |
 | Pictures → lines | `img2gcode.py` (the algorithms), `hub/pipeline.py` (jobs, pens, colours) |
 | Cutting the subject out of a photo | `hub/cutout.py` (U²-Net via OpenCV DNN; the model is downloaded on first use, not committed) |

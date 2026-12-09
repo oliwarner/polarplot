@@ -8,19 +8,45 @@ MicroPython for the ESP32-C3. It joins your Wi-Fi, takes G-code and set-up comma
 | `server.py` | Wi-Fi G-code server: queue, motion planner, pen servo, status, firmware updates, boot announcement |
 | `fwsafe.py` | The safety net for over-the-air updates: trial boots and rollback |
 | `boot.py`, `main.py` | Start-up: count boots, start the server, roll back if a new build crashes |
-| `bringup.py` | A gentle wiring test, run over USB before the first install. Never copied to the board |
+| `bringup.py`, `linktest.py` | A gentle wiring test, and a Wi-Fi and network check, run over USB by `tools/setup_plotter.py` before the firmware is installed. Never copied to the board |
 | `wifi_secrets.example.py` | Copy to `wifi_secrets.py` and fill in your Wi-Fi details |
 | `fw_key.py` | The firmware-update key. **Not in the repository:** the hub makes it on its first run (or run `python3 -m hub.firmware`). Gitignored |
 
 ## First install (USB)
 
-You need [`esptool`](https://github.com/espressif/esptool) and [`mpremote`](https://docs.micropython.org/en/latest/reference/mpremote.html) (`pipx install esptool mpremote`). Run everything below from this folder (`cd firmware`).
+Set up [the hub](../docs/hub-setup.md) first, then do this from the project folder on the hub's computer, with the board on a USB cable.
 
-**Power while on USB.** The 12 V supply feeds the buck, and the buck feeds the ESP32's 5V pin, which on many C3 boards is joined to USB's 5 V. So for every step below, take the one wire from the buck's output to the ESP32's **5V** pin off, even with the supply switched off (USB would otherwise push 5 V back into the buck, the servo and the 12 V side). Leave everything else connected, grounds included: the board then runs from USB, and the buck still feeds the servo when the 12 V supply is on. If you fitted the diode in [the hardware guide](../hardware/README.md#things-that-matter), there's nothing to take off. The 12 V supply can be on or off for flashing; the wiring test in step 2 needs it on, and the drivers only talk with it on.
+**Power while on USB.** The 12 V supply feeds the buck, and the buck feeds the ESP32's 5V pin, which on many C3 boards is joined to USB's 5 V. So while the USB cable is in, take the one wire from the buck's output to the ESP32's **5V** pin off, even with the supply switched off (USB would otherwise push 5 V back into the buck, the servo and the 12 V side). Leave everything else connected, grounds included: the board then runs from USB, and the buck still feeds the servo when the 12 V supply is on. If you fitted the diode in [the hardware guide](../hardware/README.md#things-that-matter), there's nothing to take off. Switch the 12 V supply on: the drivers only talk with it on.
 
-On Linux, if the port is refused, add yourself to the `dialout` group (`sudo usermod -aG dialout $USER`, then log in again).
+Take the belts off the pulleys (or rest the gondola on something), and set `MOTOR_A`, `MOTOR_B`, `BOARD_W` and `BOARD_H` at the top of `agent.py` (see [the hardware guide](../hardware/README.md#geometry)), and the pins if your wiring differs. Calibration in the hub refines the motor positions later.
 
-1. **Put MicroPython on the board.** Download the ESP32-C3 build from [micropython.org/download/ESP32_GENERIC_C3](https://micropython.org/download/ESP32_GENERIC_C3/) (1.24 or later; developed on 1.29), then:
+### Guided setup
+
+Download MicroPython for the ESP32-C3 from [micropython.org/download/ESP32_GENERIC_C3](https://micropython.org/download/ESP32_GENERIC_C3/) (1.24 or later; developed on 1.29), then:
+
+```sh
+uv run --group flash tools/setup_plotter.py --micropython ~/Downloads/ESP32_GENERIC_C3-*.bin
+```
+
+Leave `--micropython` out if the board already runs MicroPython. The setup goes step by step, stops at the first problem, and says what to do about it:
+
+1. **MicroPython.** Flashes it, or checks that the board runs it.
+2. **Drivers.** Both TMC2209s answer on the UART and report no short, overheating or undervoltage ([`bringup.py`](bringup.py)). Nothing moves.
+3. **Motors.** If you say yes, the servo wiggles, then each motor turns a quarter turn out and back, slowly, at 250 mA (the plotter draws at 600 mA). It says what to change in `agent.py` if a motor is the wrong one or turns the wrong way.
+4. **Wi-Fi and the link to the hub.** Asks for your Wi-Fi name and password and writes `wifi_secrets.py` (gitignored, readable only by you). The board joins the network, sends this computer a packet on the hub's announcement port and takes a connection from it on the plotter's port ([`linktest.py`](linktest.py)), so a firewall or a router that keeps Wi-Fi devices apart shows up now, not later. `HUB` is set to this computer.
+5. **Update key.** Makes `fw_key.py` if the hub hasn't yet, copies it to the board over USB, and checks the board's copy matches. The key only ever travels over the cable, and isn't shown.
+6. **Install.** Copies the firmware across, restarts the board and shows its output until it says it's ready on Wi-Fi. From here the motors hold at full current.
+7. **Hub.** If the hub is running, points it at the plotter and waits for it to connect.
+
+Then unplug the USB cable, switch the 12 V supply off, put the buck's wire back on the 5V pin, and switch on. The plotter starts by itself and announces itself to the hub. From now on, update its firmware from the hub.
+
+You can run the setup again at any time, for example to change Wi-Fi network. It keeps what the board has saved (pen position, calibration, servo). `--no-motors` skips the motor test, `--port` picks the board if there's more than one, and `--hub-ip` sets the hub's address if it runs on another computer (copy its `fw_key.py` here first).
+
+### By hand
+
+If you'd rather not use the setup script, you need [`esptool`](https://github.com/espressif/esptool) and [`mpremote`](https://docs.micropython.org/en/latest/reference/mpremote.html) (`pipx install esptool mpremote`). Run these from this folder (`cd firmware`). On Linux, if the port is refused, add yourself to the `dialout` group (`sudo usermod -aG dialout $USER`, then log in again).
+
+1. **Put MicroPython on the board:**
 
    ```sh
    esptool --chip esp32c3 erase-flash
@@ -29,29 +55,15 @@ On Linux, if the port is refused, add yourself to the `dialout` group (`sudo use
 
    (esptool 4.x spells these `erase_flash` and `write_flash`.) If esptool can't find the board, add `--port /dev/ttyACM0` (or your port). If it still can't connect, hold the board's BOOT button while you plug it in, then let go. Drop `--baud 460800` if flashing fails partway.
 
-2. **Test the wiring, gently.** Switch the 12 V supply on, with the belts off the pulleys (or the gondola resting on something), then:
+2. **Test the wiring, gently.** Nothing is installed:
 
    ```sh
-   mpremote mount . exec "import bringup"
+   mpremote mount . exec "import bringup; bringup.run()"
    ```
 
-   [`bringup.py`](bringup.py) runs from your computer without installing anything. It checks that both drivers answer and report no faults, wiggles the pen servo, then turns each motor a quarter turn out and back, slowly and at 250 mA (the plotter draws at 600 mA). It tells you what to change if a motor is the wrong one or turns the wrong way, and leaves the motors off. It uses the pins and directions at the top of `agent.py`, so if it suggests changing one, edit it and run it again.
+   `bringup.run(False)` checks the drivers without moving anything.
 
-3. **Set your Wi-Fi and your motor positions.**
-
-   ```sh
-   cp wifi_secrets.example.py wifi_secrets.py     # then edit it
-   ```
-
-   Set `HUB` in it to the hub computer's address, so the plotter finds the hub by itself.
-
-   Make sure `fw_key.py` is here. The hub makes it on its first run; if you haven't run the hub yet, make it now (from the project folder, one level up):
-
-   ```sh
-   (cd .. && python3 -m hub.firmware)
-   ```
-
-   Set `MOTOR_A`, `MOTOR_B`, `BOARD_W` and `BOARD_H` at the top of `agent.py` (see [the hardware guide](../hardware/README.md#geometry)), and the pins if your wiring differs.
+3. **Set your Wi-Fi.** `cp wifi_secrets.example.py wifi_secrets.py`, then fill it in, with `HUB` set to the hub computer's address. Make sure `fw_key.py` is here: the hub makes it on its first run, or run `(cd .. && python3 -m hub.firmware)`.
 
 4. **Copy the files across and watch it start:**
 
@@ -60,9 +72,9 @@ On Linux, if the port is refused, add yourself to the `dialout` group (`sudo use
    mpremote repl          # then press Ctrl-D to restart it; Ctrl-] leaves
    ```
 
-   As it starts, it prints its address (`READY: G-code server on 192.168.1.50 port 2323 …`). Note that the motors switch on and hold from here on, at full current.
+   As it starts, it prints its address (`READY: G-code server on 192.168.1.50 port 2323 …`). With `HUB` set, it announces itself and the hub picks it up. Otherwise, put its address in the hub's Settings tab.
 
-5. **Unplug the USB cable, then put the buck's wire back on the 5V pin** (switch the 12 V supply off to do it). Switch on, and it starts on its own. With `HUB` set, it announces itself and the hub picks it up. Otherwise, put its address in the hub's Settings tab. From now on, firmware updates go over Wi-Fi.
+5. **Unplug the USB cable, then put the buck's wire back on the 5V pin** with the supply off, and switch on.
 
 If the drivers don't answer (motor power off, wiring), the server still starts and reports it, and it retries every few seconds. So you can always reach it to find out what's wrong.
 
