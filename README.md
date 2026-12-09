@@ -101,7 +101,7 @@ For the network printer, install CUPS's IPP tools and the PDF utilities (`sudo a
 
 ### 2. Flash the plotter
 
-Follow **[firmware/README.md](firmware/README.md)**: put MicroPython on the ESP32-C3, copy `wifi_secrets.example.py` to `wifi_secrets.py` and fill in your Wi-Fi details, set your motor positions, and copy the files across, `fw_key.py` included. Later updates go over Wi-Fi from the hub.
+Follow **[firmware/README.md](firmware/README.md)**: put MicroPython on the ESP32-C3, run the gentle wiring test (`bringup.py`: each motor turns a quarter turn, slowly, at low current), copy `wifi_secrets.example.py` to `wifi_secrets.py` and fill in your Wi-Fi details, set your motor positions, and copy the files across, `fw_key.py` included. Later updates go over Wi-Fi from the hub.
 
 ### 3. Point it at the plotter
 
