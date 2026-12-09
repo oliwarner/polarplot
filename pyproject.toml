@@ -13,7 +13,7 @@ dependencies = [
     "fastapi>=0.165.0",
     "fonttools==4.68.0",
     "mpy-cross>=1.29",
-    "opencv-python>=5.0.0.93",
+    "opencv-python-headless>=5.0.0.93",
     "python-multipart>=0.0.34",
     "svgelements>=1.9.6",
     "uharfbuzz>=0.57",

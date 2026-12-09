@@ -1,5 +1,6 @@
-# Builds the .deb for amd64 and arm64 (Raspberry Pi 4/5, 64-bit OS), installs each on clean Debian and
-# Ubuntu containers to check the hub starts, and, for a v* tag, publishes them to a GitHub Release.
+# Builds the .deb and the .tar.gz (for other distributions) for amd64 and arm64 (Raspberry Pi 4/5,
+# 64-bit OS), installs each on clean containers (Debian and Ubuntu for the .deb; Fedora and Arch for the
+# tarball) to check the hub starts, and, for a v* tag, publishes them to a GitHub Release.
 #
 # To release: set the version in pyproject.toml, commit, then  git tag v0.1.0 && git push origin v0.1.0
 name: Packages
@@ -20,8 +21,8 @@ permissions:
   contents: read
 
 jobs:
-  deb:
-    name: Build .deb (${{ matrix.arch }})
+  build:
+    name: Build packages (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
@@ -51,16 +52,24 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Build
-        run: sudo env "PATH=$PATH" packaging/build-deb.sh "${{ steps.version.outputs.version }}" dist
+        run: |
+          sudo env "PATH=$PATH" packaging/build-tree.sh "${{ steps.version.outputs.version }}"
+          sudo env "PATH=$PATH" packaging/build-deb.sh "${{ steps.version.outputs.version }}" dist
+          sudo env "PATH=$PATH" packaging/build-tarball.sh "${{ steps.version.outputs.version }}" dist
       - uses: actions/upload-artifact@v7
         with:
-          name: deb-${{ matrix.arch }}
-          path: dist/*.deb
+          name: packages-${{ matrix.arch }}
+          path: dist/*
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: matrix.arch == 'amd64'
+        with:
+          name: smoke-scripts
+          path: packaging/smoke-test-tarball.sh
 
   smoke:
-    name: Install on ${{ matrix.image }} (${{ matrix.arch }})
-    needs: deb
+    name: Install .deb on ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -77,14 +86,39 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: deb-${{ matrix.arch }}
+          name: packages-${{ matrix.arch }}
           path: dist
       - run: sh packaging/smoke-test.sh dist/*.deb
+
+  smoke-tarball:
+    name: Install .tar.gz on ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, image: "fedora:43" }
+          - { arch: amd64, runner: ubuntu-24.04, image: "archlinux:latest" }
+          - { arch: amd64, runner: ubuntu-24.04, image: "opensuse/tumbleweed" }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: "fedora:43" }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist
+      # the test script without a checkout (minimal images may lack what actions/checkout needs)
+      - uses: actions/download-artifact@v8
+        with:
+          name: smoke-scripts
+          path: scripts
+      - run: sh scripts/smoke-test-tarball.sh dist/*.tar.gz
 
   release:
     name: Publish the release
     if: github.ref_type == 'tag'
-    needs: [deb, smoke]
+    needs: [build, smoke, smoke-tarball]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -92,11 +126,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: deb-*
+          pattern: packages-*
           path: dist
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum *.deb > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && sha256sum *.deb *.tar.gz > SHA256SUMS && cat SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}

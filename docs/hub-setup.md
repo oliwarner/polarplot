@@ -17,6 +17,18 @@ sudo usermod -aG dialout $USER      # to use the plotter's USB port for its setu
 
 Everything goes in `/opt/polarplot`, with its own Python and libraries, so the system's Python doesn't matter. It gives you one command, `polarplot`: `polarplot service` runs the hub as a service (step 3), `polarplot hub` runs it in the terminal (step 2), and `polarplot setup` sets up the plotter (step 5). Your settings and jobs are kept in your home folder, as below, so removing or upgrading the package leaves them alone. Skip to the optional packages.
 
+### From the tarball (any other Linux: Fedora, Arch, openSUSE...)
+
+Download `polarplot-<version>-linux-x86_64.tar.gz`, or `-aarch64` for a Raspberry Pi, from the same release. It's the same as the .deb and needs nothing from the system but glibc 2.28 or later:
+
+```sh
+tar xzf polarplot-*-linux-*.tar.gz && cd polarplot-*/
+./install.sh                  # for you: ~/.local/opt/polarplot, command in ~/.local/bin
+sudo ./install.sh --system    # or for everyone: /opt/polarplot, command in /usr/local/bin
+```
+
+Then use `polarplot` as for the .deb. `polarplot service` writes the user service for wherever you installed it. To upgrade, run a newer tarball's `install.sh` the same way. Its `INSTALL.md` says how to remove it.
+
 ### From a checkout
 
 You need Git and [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches Python 3.11 or later by itself if the system's is older.

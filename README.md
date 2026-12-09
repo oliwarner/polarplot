@@ -89,6 +89,8 @@ sudo apt install ./polarplot_*.deb       # brings its own Python: nothing else t
 polarplot service                        # runs the hub now and from boot: http://localhost:8080/
 ```
 
+On other distributions (Fedora, Arch, openSUSE...), download `polarplot-<version>-linux-x86_64.tar.gz` (`aarch64` for a Pi) instead, unpack it and run its `./install.sh` (for you; `sudo ./install.sh --system` for everyone). It's the same, with its own Python: see its `INSTALL.md`.
+
 Or from a checkout, to follow `main` or change the code:
 
 ```sh
