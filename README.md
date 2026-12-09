@@ -87,21 +87,20 @@ git clone https://github.com/oliwarner/polarplot.git
 cd polarplot
 uv sync                                  # https://docs.astral.sh/uv/ ; Python 3.11+
 uv run python -m hub                     # try it: http://localhost:8080/
+./systemd/install.sh                     # then keep it running, from boot
 ```
 
-On its first run the hub makes the plotter's **firmware-update key**: a random string in `firmware/fw_key.py`. It's gitignored, unique to your copy, and the plotter gets the same file in the next step. (To make it without starting the hub, run `python3 -m hub.firmware`.)
+On its first run the hub makes the plotter's **firmware-update key**, `firmware/fw_key.py`: random, unique to your copy, and gitignored. **[docs/hub-setup.md](docs/hub-setup.md)** has the rest: optional packages (for the network printer, PDFs and SVGs), the ports to open, where things are kept, and updating.
 
-To keep the hub running, install it as a user service. It then starts at boot, logged in or not:
+### 2. Set up the plotter
+
+With the board on USB, from the project folder:
 
 ```sh
-./systemd/install.sh
+uv run --group flash tools/setup_plotter.py --micropython ESP32_GENERIC_C3-*.bin
 ```
 
-For the network printer, install CUPS's IPP tools and the PDF utilities (`sudo apt install cups-ipp-utils poppler-utils avahi-daemon` on Debian and Ubuntu), and `librsvg2-bin` for SVGs. Without them, everything else still works.
-
-### 2. Flash the plotter
-
-Follow **[firmware/README.md](firmware/README.md)**: put MicroPython on the ESP32-C3, copy `wifi_secrets.example.py` to `wifi_secrets.py` and fill in your Wi-Fi details, set your motor positions, and copy the files across, `fw_key.py` included. Later updates go over Wi-Fi from the hub.
+It flashes MicroPython, checks the motor drivers, gently turns each motor, sets up Wi-Fi and checks the plotter and the hub can reach each other, copies the update key over USB, installs the firmware and connects the hub. Read **[firmware/README.md](firmware/README.md#first-install-usb)** first: it says what to unplug while on USB. Later updates go over Wi-Fi from the hub.
 
 ### 3. Point it at the plotter
 
@@ -164,7 +163,8 @@ The plotter only accepts new firmware carrying its update key, and refuses updat
 | [`hub/`](hub/) | The hub service: `app.py` (API), `plotter.py` (connection), `spooler.py`, `jobs.py`, `gcode.py` (normaliser and timeline), `pipeline.py` (images), `drawing.py` (shapes and lettering), `documents.py` and `printer.py` (the network printer), `firmware.py` (OTA updates) |
 | [`web/`](web/) | The web app source (Svelte 5 + Vite). It builds into `hub/static/`, which is committed so the hub runs without Node |
 | `img2gcode.py`, `plotmodel.py` | Image → paths, and the safe-area and timing model |
-| [`tools/`](tools/) | `fake_plotter.py` (the real firmware on your computer, hardware stubbed) and calibration helpers |
+| [`tools/`](tools/) | `setup_plotter.py` (first install over USB), `fake_plotter.py` (the real firmware on your computer, hardware stubbed) and calibration helpers |
+| [`docs/hub-setup.md`](docs/hub-setup.md) | Installing, running, networking and updating the hub |
 | [`docs/geometry.md`](docs/geometry.md) | The maths: converting between belt lengths and x, y, why lines are cut up, tension and the safe area, with diagrams |
 | [`docs/design.md`](docs/design.md) | Design notes and decisions |
 | [`AGENTS.md`](AGENTS.md) | A plain-language map of the code, and its quirks, for contributors and coding agents |

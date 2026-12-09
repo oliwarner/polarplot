@@ -32,3 +32,8 @@ package = false
 dev = [
     "httpx>=0.28.1",
 ]
+# for setting up a plotter over USB (tools/setup_plotter.py): uv run --group flash tools/setup_plotter.py
+flash = [
+    "esptool>=5",
+    "mpremote>=1.24",
+]
