@@ -23,6 +23,7 @@ jobs:
   deb:
     name: Build .deb (${{ matrix.arch }})
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
