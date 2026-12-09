@@ -67,7 +67,7 @@ JOG_ACCEL_MM_S2 = 200
 GO_SPEED_MM_S = 60         # gondola speed for goto and trace
 SEG_MM = 2.0               # a straight XY line is cut into segments this long
 RAMP_SEGS = 6              # segments used to speed up and slow down along a path
-MAX_STEPS_S = 8500         # safety cap on the step rate of the busier motor (about 105 mm/s at 80 steps/mm)
+MAX_STEPS_S = 12000        # safety cap on the step rate of the busier motor (150 mm/s at 80 steps/mm)
 RECOVER_AFTER_US = 3000    # a hold-up longer than this mid-move counts as a stop: ramp back up after it
 RECOVER_V0 = 400           # steps/s to restart from (5 mm/s)
 RECOVER_ACC = 24000        # steps/s^2 back up to speed (300 mm/s^2, the planner's acceleration)
@@ -81,7 +81,9 @@ MOTOR_A = (21.5, 32.0)       # left cord exit in board mm: fitted from drawn squ
 MOTOR_B = (578.5, 32.0)       # right cord exit
 
 SAVE_FILE = "agent.json"
-MAX_SPEED_MM_S = 100       # no command may exceed this (at 600 mA: 100 mm/s held over 1.5 m, 130 lost steps)
+MAX_SPEED_MM_S = 150       # no command may exceed this. In stealthChop only, 100 mm/s held over 1.5 m lost
+                           # 130 steps at 600 mA; spreadCycle above HYBRID_MM_S should do better. The
+                           # calibration speed test (hub) finds what a given plotter really manages
 DRAW_SPEED_MM_S = 30        # default speed for POLY
 
 REG_GCONF, REG_GSTAT = 0x00, 0x01
@@ -531,7 +533,8 @@ class Agent:
             return "pong"
         if cmd == "STATUS":
             out = {"pen": None, "paper": w.paper, "steps": [p.sa, p.sb], "holding": self.holding,
-                   "steps_per_mm": STEPS_PER_MM, "motors": [w.a, w.b], "chop": [CHOP_MODE, HYBRID_MM_S]}
+                   "steps_per_mm": STEPS_PER_MM, "motors": [w.a, w.b], "chop": [CHOP_MODE, HYBRID_MM_S],
+                   "max_speed": round(min(MAX_SPEED_MM_S, MAX_STEPS_S / STEPS_PER_MM), 1)}
             if w.ready():
                 x, y = self.pen_xy()
                 out["pen"] = [round(x, 1), round(y, 1)]

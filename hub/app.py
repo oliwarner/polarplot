@@ -752,7 +752,7 @@ async def cal_state():
 
 @app.post("/api/calibration/{action}")
 async def cal_action(action: str, req: dict = Body(default={})):
-    """start | cancel | measured {name, x, y} | fit | apply"""
+    """start | cancel | measured {name, x, y} | fit | apply | speedtest | speedpick {speed}"""
     try:
         if action == "start":
             hub.require_idle_for_manual()
@@ -767,6 +767,12 @@ async def cal_action(action: str, req: dict = Body(default={})):
             hub.require_idle_for_manual()
             await hub.cal.apply()
             await hub.log("calibration applied")
+        elif action == "speedtest":
+            hub.require_idle_for_manual()
+            await hub.cal.speed_start()
+        elif action == "speedpick":
+            await hub.cal.speed_pick(req.get("speed"))
+            await hub.log(f"speed test: travel set to {float(req.get('speed')):g} mm/s")
         else:
             raise HTTPException(404)
     except (RuntimeError, NotConnected) as e:

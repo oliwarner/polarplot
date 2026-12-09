@@ -260,7 +260,8 @@ class Machine:
                "cradle": list(self.ag.cradle) if self.ag.cradle else None,
                "parked": self.ag.park_slack is not None, "homing": self.homing,
                "stops": self.ag.stops, "swap": hw.SWAPPED, "fw_last": fwsafe.last_result() if fwsafe else None,
-               "started": _started_now()}
+               "started": _started_now(), "chop": [hw.CHOP_MODE, hw.HYBRID_MM_S],
+               "max_speed": round(min(hw.MAX_SPEED_MM_S, hw.MAX_STEPS_S / hw.STEPS_PER_MM), 1)}
         out.update(MPY)
         try:
             import gc
