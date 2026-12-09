@@ -30,6 +30,7 @@ Polar Plot drives a **polargraph**: a pen holder (the gondola) hangs from two be
 | Capacitors | **100 µF** (or more) across the motor supply; **470 µF** at the servo | Rated at least 25 V (35 V for a 24 V supply) |
 | Resistor | **1 kΩ** | For the single-wire UART |
 | Gondola | Anything that holds a pen and hangs straight | Some weight (50–150 g) keeps the belts tight |
+| Printed parts | Electronics case, gondola weight, pen holders | Optional: the files are in [`3d-prints/`](../3d-prints/README.md) |
 
 Power use is about 5–8 W while plotting, with short peaks of 10–15 W.
 
