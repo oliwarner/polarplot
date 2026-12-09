@@ -1147,7 +1147,8 @@
             <label for="src">Draws</label>
             <select id="src" value={typeof ink.source === "number" ? "colour" : ink.source} onchange={(e) => setSource(e.target.value)}>
               <option value="all">the whole picture</option>
-              <option value="colour">a colour of the picture</option>
+              <!-- the automatic split into colours is set aside for now: only older jobs that use it show it -->
+              {#if typeof ink.source === "number"}<option value="colour">a colour of the picture (older jobs)</option>{/if}
               <option value="pick">colours I pick</option>
               {#if image?.vector}<option value="vector">the {docKind}'s own lines</option>{/if}
             </select>
