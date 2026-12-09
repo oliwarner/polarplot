@@ -115,6 +115,12 @@
               <td><button class:primary={t.picked === r.speed} disabled={!live.connected} onclick={() => call("speedpick", { speed: r.speed }, `Travel speed set to ${r.speed} mm/s`)}>
                 {t.picked === r.speed ? "Picked" : "Fastest straight"}</button></td>
             </tr>
+            {#if r.time && !r.kept_up}
+              <tr><td></td><td colspan="3" class="muted">stepping {r.time.move_s} s; standing still between pieces of a line
+                {r.time.gap_s} s ({r.time.yield_s} s of it answering the network), longest stop {r.time.worst_gap_ms} ms{r.time.lost_s
+                  ? `; held up mid-move ${r.time.lost_s} s`
+                  : ""}</td></tr>
+            {/if}
           {/each}
         </tbody>
       </table>

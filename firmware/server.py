@@ -202,6 +202,12 @@ class Machine:
         self.error = ""
         self.u_exit = VMIN               # speed (mm/s) the pen left the previous line with
         self.since_yield = 0.0
+        # Where motion time goes, since boot (STATUS "motion"): us spent stepping, us between the
+        # pieces of a moving path (planning, and the network served at each yield), of which us in
+        # yields, the longest such gap, and how many gaps were over RECOVER_AFTER_US. While the
+        # pen is between pieces it stands still: one core either steps or does everything else.
+        self.mstat = [0, 0, 0, 0, 0]     # MOTION RESET zeroes it
+        self.t_end = None                # when the last piece of a moving path finished stepping
         self.tx = self.ty = None         # last queued target (board mm)
         self.absolute = True
         self.unit = 1.0
@@ -225,6 +231,12 @@ class Machine:
     def idle(self):
         return not self.queue and not self.busy
 
+    def motion(self):
+        ms, p = self.mstat, self.p
+        return {"move_s": round(ms[0] / 1e6, 2), "gap_s": round(ms[1] / 1e6, 2), "yield_s": round(ms[2] / 1e6, 2),
+                "worst_gap_ms": round(ms[3] / 1000, 1), "long_gaps": ms[4],
+                "lost_s": round(p.lost_us / 1e6, 2) if p else 0, "restarts": p.restarts if p else 0}
+
     def try_hardware(self):
         try:
             self.ag = hw.Agent()
@@ -245,7 +257,7 @@ class Machine:
         if self.ag is None:
             out = {"state": "no_power", "queue": 0, "accepted": self.accepted, "completed": self.completed,
                     "error": self.hw_error, "pen_down": self.pen_down, "servo": self.servo is not None,
-                    "fw": FW_VERSION, "boot": fwsafe.boot_count() if fwsafe else 0, "pen": None, "paper": None,
+                    "fw": FW_VERSION, "boot": _boot_count(), "pen": None, "paper": None,
                     "steps": [0, 0], "motors": [list(hw.MOTOR_A), list(hw.MOTOR_B)],
                     "steps_per_mm": hw.STEPS_PER_MM, "ip": self.ip, "started": _started_now()}
             out.update(MPY)
@@ -254,12 +266,12 @@ class Machine:
         out = {"state": "paused" if self.paused else ("run" if not self.idle() else "idle"),
                "queue": len(self.queue), "accepted": self.accepted, "completed": self.completed,
                "error": self.error, "pen_down": self.pen_down, "servo": self.servo is not None,
-               "fw": FW_VERSION, "boot": fwsafe.boot_count() if fwsafe else 0,
+               "fw": FW_VERSION, "boot": _boot_count(),
                "pen": None, "paper": w.paper, "steps": [self.p.sa, self.p.sb],
                "motors": [w.a, w.b], "steps_per_mm": hw.STEPS_PER_MM, "ip": self.ip,
                "cradle": list(self.ag.cradle) if self.ag.cradle else None,
                "parked": self.ag.park_slack is not None, "homing": self.homing,
-               "stops": self.ag.stops, "swap": hw.SWAPPED, "fw_last": fwsafe.last_result() if fwsafe else None,
+               "stops": self.ag.stops, "swap": hw.SWAPPED, "fw_last": _fw_last(),
                "started": _started_now(), "chop": [hw.CHOP_MODE, hw.HYBRID_MM_S],
                "max_speed": round(min(hw.MAX_SPEED_MM_S, hw.MAX_STEPS_S / hw.STEPS_PER_MM), 1)}
         out.update(MPY)
@@ -592,6 +604,11 @@ class Machine:
                 return "ok"
             if self.ag is None and cmd not in ("PING", "STOP", "!", "PAUSE", "RESUME", "SERVO") and not cmd.startswith("FW"):
                 return "error: " + self.hw_error
+            if cmd == "MOTION":                    # MOTION [RESET]: where motion time went (see mstat)
+                if args and args[0].upper() == "RESET":
+                    self.mstat = [0, 0, 0, 0, 0]
+                    self.p.lost_us = self.p.restarts = 0
+                return "ok " + json.dumps(self.motion())
             if cmd == "PING":
                 return "ok pong"
             if self.homing and cmd not in ("STOP", "!"):
@@ -806,7 +823,9 @@ class Machine:
         n = max(1, int(length / SEG_MM + 0.999))
         seg = length / n
         a2 = 2 * ACCEL_MM_S2
-        steps_for, pos = w.steps_for, p
+        steps_for, pos, ms = w.steps_for, p, self.mstat
+        if u0 <= VMIN:
+            self.t_end = None                           # starting from rest: no gap to count
         for i in range(1, n + 1):
             if self.abort or self.paused:
                 self.u_exit = VMIN                      # stopped: the pen will restart from rest
@@ -819,11 +838,23 @@ class Machine:
             da, db = ta - pos.sa, tb - pos.sb
             if da or db:
                 sps = max(abs(da), abs(db)) / (seg / v)     # steps per second of the busier motor
+                t0 = time.ticks_us()
+                if self.t_end is not None:
+                    g = time.ticks_diff(t0, self.t_end)
+                    ms[1] += g
+                    if g > ms[3]:
+                        ms[3] = g
+                    if g > hw.RECOVER_AFTER_US:
+                        ms[4] += 1
                 pos.move(da, db, sps, 1.0, sps)             # constant speed within the piece
+                self.t_end = time.ticks_us()
+                ms[0] += time.ticks_diff(self.t_end, t0)
             self.since_yield += seg / v
             if self.since_yield >= YIELD_S:
                 self.since_yield = 0.0
+                ty = time.ticks_us()
                 await asyncio.sleep(0)                      # let the network run
+                ms[2] += time.ticks_diff(time.ticks_us(), ty)
         self.u_exit = u1
         self.finish(item)
 
@@ -1018,6 +1049,29 @@ def started():
         info = {"why": why, "code": c, "server_starts": 0}
         keep._started = info
     return info
+
+
+# STATUS is asked for several times a second, and the pen stands still while it's answered, so it
+# mustn't read flash each time: the boot count can't change until the next boot, and the last
+# update's result only changes once, when a new build is confirmed.
+_BOOT = None
+_LAST = [None, None]           # [result, ticks_ms when read]
+
+
+def _boot_count():
+    global _BOOT
+    if _BOOT is None:
+        _BOOT = fwsafe.boot_count() if fwsafe else 0
+    return _BOOT
+
+
+def _fw_last():
+    if not fwsafe:
+        return None
+    now = time.ticks_ms()
+    if _LAST[1] is None or time.ticks_diff(now, _LAST[1]) > 30000:
+        _LAST[0], _LAST[1] = fwsafe.last_result(), now
+    return _LAST[0]
 
 
 def _started_now():

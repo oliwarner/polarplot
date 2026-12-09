@@ -184,6 +184,8 @@ class Plotter:
     def __init__(self):
         self.sa = 0
         self.sb = 0
+        self.lost_us = 0           # time lost to hold-ups mid-move (the loop was kept from stepping)
+        self.restarts = 0          # hold-ups long enough to ramp back up after
         self.wire()
 
     def wire(self):
@@ -264,8 +266,10 @@ class Plotter:
                     # and loses steps for good. Carry on from now, ramping back up to speed.
                     if late > d:
                         t = time.ticks_us()
+                        self.lost_us += late
                         if late > RECOVER_AFTER_US:
                             rk = 0
+                            self.restarts += 1
                 else:
                     while time.ticks_diff(t, time.ticks_us()) > 0:
                         pass

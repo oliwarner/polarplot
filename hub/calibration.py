@@ -104,14 +104,14 @@ class Calibration:
     async def _status(self):
         return json.loads((await self._cmd("STATUS"))[3:])
 
-    async def _idle(self):
+    async def _idle(self, every=0.15):
         while True:
             if self.stop_req:
                 raise asyncio.CancelledError
             s = await self._status()
             if s["state"] == "idle" and not s["queue"]:
                 return s
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(every)
 
     async def start(self):
         if self.busy():
@@ -212,12 +212,16 @@ class Calibration:
                 await self._cmd("LIFT UP")
                 await self._cmd(f"GOTO {corners[0][0]:g} {corners[0][1]:g} {SPEED}")
                 await self._idle()
+                timed = (await self.hub.link.command("MOTION RESET")).startswith("ok")   # older firmware: no
                 t0 = time.monotonic()                                        # the workout, at full speed
                 for _, (x, y) in legs:
                     await self._cmd(f"GOTO {x:g} {y:g} {v:g}")
-                await self._idle()
+                # asking for STATUS holds the pen up (the plotter serves it between pieces of a path),
+                # so don't ask often while it's being timed
+                await self._idle(1.0)
                 took = time.monotonic() - t0
                 expect = sum(leg_time(math.dist(a, b), v) for a, b in legs)
+                where = json.loads((await self._cmd("MOTION"))[3:]) if timed else None
                 await self._cmd(f"GOTO {sx:g} {sy:g} 20")                    # back slowly, bottom half
                 await self._idle()
                 await asyncio.sleep(0.4)
@@ -226,7 +230,7 @@ class Calibration:
                 await self._cmd("LIFT UP")
                 await self._idle()
                 t["results"].append({"speed": v, "expect_s": round(expect, 1), "took_s": round(took, 1),
-                                     "kept_up": took <= expect * 1.2 + 1.0})
+                                     "kept_up": took <= expect * 1.1 + 1.5, "time": where})
             t["at"] = len(t["speeds"])
             t["phase"] = "done"
         except asyncio.CancelledError:
