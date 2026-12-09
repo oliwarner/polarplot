@@ -9,6 +9,7 @@
 #   CORD a b [mm/s]  raw cord move, mm, + = out, no safe-area check (for homing experiments)
 #   HOLD | RELEASE | SCALE steps_per_mm | SAVE | STOP (aborts a move in progress)
 #   SWAP [ON|OFF]   the motor cables are in each other's driver sockets (saved)
+#   CHOP [STEALTH|SPREAD|HYBRID [mm/s]]   the drivers' chopper mode (saved; see CHOP_MODE)
 # Coordinates: BOARD mm from the board's top-left (x right, y down); PAGE = from the paper's
 # top-left (set with PAPER). The safe-area (cord tension) check is applied to every move.
 
@@ -41,7 +42,14 @@ R_SENSE = 0.11             # ohms; set 0.10 if the sense resistors read R100
 RUN_RMS_MA = 600           # motor is rated 0.7 A per phase (450 lost steps at 80-100 mm/s)
 HOLD_RMS_MA = 450          # holding current: the same as running. At 250 mA a still motor carrying
                            # a loaded belt (top or far side of the board) slipped about 11 mm
-SPREADCYCLE = False        # False: stealthChop (quiet)
+# Chopper mode. stealthChop is near silent but its torque falls away with speed, and it copes badly
+# with sudden load changes: that's what loses steps at 80-100 mm/s. spreadCycle keeps its torque at
+# speed but hisses. "hybrid" lets the driver switch by itself: stealthChop below HYBRID_MM_S, so
+# ordinary drawing stays quiet, and spreadCycle above it for fast drawing and travel. StallGuard
+# only works in stealthChop, so HOME forces stealthChop whatever this says. Change it on a running
+# plotter with CHOP (saved in agent.json); this is only the default for a board that never had one.
+CHOP_MODE = "hybrid"       # "stealth", "spread" or "hybrid"
+HYBRID_MM_S = 40.0         # hybrid: belt speed (mm/s, the busier motor) where spreadCycle takes over
 MICROSTEPS = 16            # real pulses at 1/16; the driver interpolates to 256 (smoother than 1/4)
 INTERPOLATE = True
 
@@ -77,7 +85,7 @@ MAX_SPEED_MM_S = 100       # no command may exceed this (at 600 mA: 100 mm/s hel
 DRAW_SPEED_MM_S = 30        # default speed for POLY
 
 REG_GCONF, REG_GSTAT = 0x00, 0x01
-REG_IHOLD_IRUN, REG_TPOWERDOWN = 0x10, 0x11
+REG_IHOLD_IRUN, REG_TPOWERDOWN, REG_TPWMTHRS = 0x10, 0x11, 0x13
 REG_CHOPCONF, REG_DRV_STATUS = 0x6C, 0x6F
 REG_TCOOLTHRS, REG_SGTHRS, REG_SG_RESULT = 0x14, 0x40, 0x41
 
@@ -137,12 +145,25 @@ def cs_from_ma(ma):
     return max(0, min(31, cs))
 
 
-def configure(bus, addr):
-    gconf = (1 << 6) | (1 << 7)
-    if SPREADCYCLE:
-        gconf |= 1 << 2
-    bus.write(addr, REG_GSTAT, 0x07)
+def tpwmthrs(mm_s):
+    """TPWMTHRS for a belt speed: the driver compares it with TSTEP, the time between 1/256
+    microsteps in 12 MHz clocks, and uses stealthChop while TSTEP >= TPWMTHRS (slower than this)."""
+    return max(1, min(0xFFFFF, int(12_000_000 / (mm_s * STEPS_PER_MM * (256 // MICROSTEPS)))))
+
+
+def set_chop(bus, addr, mode=None):
+    """Put a driver in a chopper mode ("stealth", "spread" or "hybrid"; default CHOP_MODE)."""
+    mode = mode or CHOP_MODE
+    gconf = (1 << 6) | (1 << 7)                    # pdn_disable (UART), mstep_reg_select
+    if mode == "spread":
+        gconf |= 1 << 2                            # en_spreadCycle
     bus.write(addr, REG_GCONF, gconf)
+    bus.write(addr, REG_TPWMTHRS, tpwmthrs(HYBRID_MM_S) if mode == "hybrid" else 0)
+
+
+def configure(bus, addr):
+    bus.write(addr, REG_GSTAT, 0x07)
+    set_chop(bus, addr)
     bus.write(addr, REG_IHOLD_IRUN,
               cs_from_ma(HOLD_RMS_MA) | (cs_from_ma(RUN_RMS_MA) << 8) | (8 << 16))
     bus.write(addr, REG_TPOWERDOWN, 20)
@@ -416,11 +437,24 @@ class Agent:
         self.cradle = tuple(d["cradle"]) if d.get("cradle") else None
         self.stops = d.get("stops")
         self.set_swap(bool(d.get("swap")))
+        if d.get("chop"):
+            self.set_chop(*d["chop"])
         if d.get("pen"):
             self.world.set_home(*d["pen"])
             if d.get("parked") is not None:          # in the cradle with the cords slackened by this much
                 self.park_slack = list(d["parked"])
                 self.plot.sa, self.plot.sb = self.park_slack
+
+    def set_chop(self, mode, mm_s=None):
+        global CHOP_MODE, HYBRID_MM_S
+        mode = str(mode).lower()
+        if mode not in ("stealth", "spread", "hybrid"):
+            raise ValueError("CHOP takes STEALTH, SPREAD or HYBRID [mm/s]")
+        if mm_s is not None:
+            HYBRID_MM_S = max(5.0, min(float(mm_s), 200.0))
+        CHOP_MODE = mode
+        for addr in (ADDR_A, ADDR_B):
+            set_chop(self.bus, addr)
 
     def set_swap(self, on):
         """Which driver socket drives the left motor: see WIRING. Both drivers are set up alike,
@@ -459,6 +493,7 @@ class Agent:
             json.dump({"pen": [x, y] if x is not None else None, "paper": self.world.paper,
                        "cradle": list(self.cradle) if self.cradle else None, "parked": self.park_slack, "stops": self.stops,
                        "steps_per_mm": STEPS_PER_MM, "swap": SWAPPED,
+                       "chop": [CHOP_MODE, HYBRID_MM_S],
                        "cord_mm_per_rev": FULL_STEPS_PER_REV * MICROSTEPS / STEPS_PER_MM,
                        "motors": [list(self.world.a), list(self.world.b)]}, f)
 
@@ -496,7 +531,7 @@ class Agent:
             return "pong"
         if cmd == "STATUS":
             out = {"pen": None, "paper": w.paper, "steps": [p.sa, p.sb], "holding": self.holding,
-                   "steps_per_mm": STEPS_PER_MM, "motors": [w.a, w.b]}
+                   "steps_per_mm": STEPS_PER_MM, "motors": [w.a, w.b], "chop": [CHOP_MODE, HYBRID_MM_S]}
             if w.ready():
                 x, y = self.pen_xy()
                 out["pen"] = [round(x, 1), round(y, 1)]
@@ -588,6 +623,13 @@ class Agent:
                     self.set_swap(on)
                     self.save()
             return "motors swapped (left motor on driver socket B)" if SWAPPED else "motors not swapped"
+        if cmd == "CHOP":                          # CHOP [STEALTH|SPREAD|HYBRID [mm/s]] (saved)
+            if args:
+                self.set_chop(args[0], args[1] if len(args) > 1 else None)
+                self.save()
+            if CHOP_MODE == "hybrid":
+                return "hybrid: stealthChop below %g mm/s, spreadCycle above" % HYBRID_MM_S
+            return "stealthChop" if CHOP_MODE == "stealth" else "spreadCycle"
         if cmd == "SG":
             out = {}
             for name, addr in (("A", ADDR_A), ("B", ADDR_B)):

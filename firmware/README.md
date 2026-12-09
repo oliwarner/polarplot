@@ -94,6 +94,7 @@ Moves are queued (40 lines ahead) and planned with look-ahead, so the reply only
 | `HOLD`, `RELEASE` | motors on / off (off drops the gondola) |
 | `MOTORS ax ay bx by` | motor positions |
 | `SCALE steps_per_mm` | belt calibration |
+| `CHOP [STEALTH\|SPREAD\|HYBRID [mm/s]]` | the drivers' chopper mode (saved). `HYBRID 40` (the default) is quiet stealthChop below 40 mm/s and spreadCycle, which keeps its torque at speed, above it. `HOME` always runs in stealthChop |
 | `SAVE` | keep the pen position, motor positions and scale across restarts |
 | `SERVO gpio up_us down_us` | pen servo (saved); `LIFT UP`/`LIFT DOWN` moves it, `SERVOTEST us` tries a position |
 | `LIFTEXTRA us` | lift the pen this much further than the up position (not saved; the hub sends each pen's own) |

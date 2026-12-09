@@ -59,7 +59,7 @@ Polar Plot is the software for a **polargraph**: a pen hangs from two belts, a m
 
 ### Firmware
 
-- **Smooth motion over Wi-Fi.** A 40-line look-ahead planner keeps curves flowing while the hub spools each job a few lines ahead of the pen. The TMC2209 drivers are set up in software over UART: current, microstepping and quiet stealthChop.
+- **Smooth motion over Wi-Fi.** A 40-line look-ahead planner keeps curves flowing while the hub spools each job a few lines ahead of the pen. The TMC2209 drivers are set up in software over UART: current, microstepping, and quiet stealthChop that hands over to spreadCycle for fast moves.
 - **Updates over the air, with rollback.** One button in Settings sends new firmware, precompiled to MicroPython bytecode where the board supports it. If the new build crashes, fails to start, or doesn't check in within 90 s, the board puts the old files back and restarts.
 - **Plain-text protocol.** One command per line on TCP port 2323, so you can drive it with `nc` while debugging. See [firmware/README.md](firmware/README.md#protocol).
 
