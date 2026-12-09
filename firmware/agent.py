@@ -13,6 +13,7 @@
 # Coordinates: BOARD mm from the board's top-left (x right, y down); PAGE = from the paper's
 # top-left (set with PAPER). The safe-area (cord tension) check is applied to every move.
 
+import os
 import sys
 import time
 import json
@@ -423,15 +424,26 @@ class Agent:
         self.cradle = None           # board mm where the gondola sits in its cup (see server.py PARK)
         self.park_slack = None       # [steps A, steps B] of cord paid out while parked; None = not parked
         self.stops = None            # [mm A, mm B]: cord lengths with both jammed at their stops (HOME)
+        self.saved = None            # what agent.json holds (save() skips writing the same again)
         self.load()
         self.en.value(0)
 
     def load(self):
         global STEPS_PER_MM
+        d = None
         try:
-            with open(SAVE_FILE) as f:
-                d = json.load(f)
-        except (OSError, ValueError):
+            import fwsafe                              # the server restarted without a reset: the state
+            d = json.loads(fwsafe.live_state)          # in RAM is newer than the file
+        except (ImportError, AttributeError, ValueError, TypeError):
+            pass
+        for name in () if d else (SAVE_FILE, SAVE_FILE + ".tmp"):   # .tmp: power lost between remove and rename
+            try:
+                with open(name) as f:
+                    d = json.load(f)
+                break
+            except (OSError, ValueError):
+                pass
+        if d is None:
             return
         if d.get("cord_mm_per_rev"):               # stored per revolution, so it survives a microstep change
             STEPS_PER_MM = FULL_STEPS_PER_REV * MICROSTEPS / d["cord_mm_per_rev"]
@@ -493,15 +505,46 @@ class Agent:
         except ValueError:
             return None
 
-    def save(self):
+    def state(self):
         x, y = self.where() or (None, None)
-        with open(SAVE_FILE, "w") as f:
-            json.dump({"pen": [x, y] if x is not None else None, "paper": self.world.paper,
-                       "cradle": list(self.cradle) if self.cradle else None, "parked": self.park_slack, "stops": self.stops,
-                       "steps_per_mm": STEPS_PER_MM, "swap": SWAPPED,
-                       "chop": [CHOP_MODE, HYBRID_MM_S],
-                       "cord_mm_per_rev": FULL_STEPS_PER_REV * MICROSTEPS / STEPS_PER_MM,
-                       "motors": [list(self.world.a), list(self.world.b)]}, f)
+        return json.dumps({"pen": [x, y] if x is not None else None, "paper": self.world.paper,
+                           "cradle": list(self.cradle) if self.cradle else None, "parked": self.park_slack, "stops": self.stops,
+                           "steps_per_mm": STEPS_PER_MM, "swap": SWAPPED,
+                           "chop": [CHOP_MODE, HYBRID_MM_S],
+                           "cord_mm_per_rev": FULL_STEPS_PER_REV * MICROSTEPS / STEPS_PER_MM,
+                           "motors": [list(self.world.a), list(self.world.b)]})
+
+    def stash(self):
+        """Keep the current state in RAM, on fwsafe, which outlives a restart of the server (main.py
+        starts it again after a crash) but not a reset. No flash write: the pen position changes
+        after every move, and the boards' cheap flash shouldn't be written that often."""
+        try:
+            import fwsafe
+            fwsafe.live_state = self.state()
+        except ImportError:
+            pass
+
+    def save(self):
+        """Write agent.json, only if something in it changed: for settings, parking and the like,
+        never just because the pen moved. It's written to a temporary file and renamed over the old
+        one, so a power cut mid-write can't leave a half-written file (which would lose the
+        calibration as well as the pen position)."""
+        text = self.state()
+        try:
+            import fwsafe
+            fwsafe.live_state = text
+        except ImportError:
+            pass
+        if text == self.saved:
+            return
+        with open(SAVE_FILE + ".tmp", "w") as f:
+            f.write(text)
+        try:
+            os.rename(SAVE_FILE + ".tmp", SAVE_FILE)   # replaces it in one step (littlefs)
+        except OSError:                                # a filesystem that won't rename over a file
+            os.remove(SAVE_FILE)
+            os.rename(SAVE_FILE + ".tmp", SAVE_FILE)
+        self.saved = text
 
     def keep_pen(self):
         """Before changing the geometry: where the pen is now, by the old geometry (or None)."""

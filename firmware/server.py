@@ -306,7 +306,7 @@ class Machine:
         if self.error:
             raise ValueError(self.error)
 
-    async def slacken(self, target, ep):
+    async def slacken(self, target, ep, save=True):
         """Pay cord out (or wind it in) on both motors until park_slack is `target` steps, in small
         pieces so the network keeps running and park_slack always matches the cords."""
         ag, p = self.ag, self.p
@@ -321,7 +321,8 @@ class Machine:
             p.move(d[0], d[1], sps, 10 * sps, sps)
             ag.park_slack = [ag.park_slack[0] + d[0], ag.park_slack[1] + d[1]]
             await asyncio.sleep(0)
-        ag.save()
+        if save:
+            ag.save()
 
     def need_idle(self):
         if not self.idle():
@@ -355,7 +356,7 @@ class Machine:
             return "not parked"
         ep = self.epoch
         await self.wait_moves(ep)
-        await self.slacken([0, 0], ep)
+        await self.slacken([0, 0], ep, save=False)    # one write for the whole unpark, not two
         ag.park_slack = None
         ag.save()
         self.tx = None
@@ -547,8 +548,15 @@ class Machine:
         if fresh:                                    # position unknown: go straight to "up"
             self.servo_duty(self.up_us())
         if save:
+            text = json.dumps({"servo": [int(pin), float(up_us), float(down_us), down_ms, up_ms]})
+            try:
+                with open(CONFIG_FILE) as f:
+                    if f.read() == text:
+                        return                   # unchanged: don't wear the flash
+            except OSError:
+                pass
             with open(CONFIG_FILE, "w") as f:
-                json.dump({"servo": [int(pin), float(up_us), float(down_us), down_ms, up_ms]}, f)
+                f.write(text)
 
     def up_us(self):
         """The pen-up pulse width: SERVO's up, plus the current pen's extra lift (away from down)."""
@@ -869,7 +877,7 @@ class Machine:
                     self.busy = False
                     self.u_exit = VMIN
                     try:
-                        self.ag.save()
+                        self.ag.stash()                 # RAM only: no flash write after every move
                     except Exception:
                         pass
                 await asyncio.sleep(0.02)
