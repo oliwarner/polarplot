@@ -23,7 +23,7 @@ Polar Plot is the software for a **polargraph**: a pen hangs from two belts, a m
 
 ### Making drawings
 
-- **Pictures to plots.** Drop in an image and choose a style: hatch, contour, hatch + contour, halftone, linear or radial fuzz, or handwriting. Rotate it, fit it, and drag it into place on the paper, with a live preview of every line.
+- **Pictures to plots.** Drop in an image and choose a style: hatch, contour, hatch + contour, halftone, linear or radial fuzz, handwriting, or one line. Rotate it, fit it, and drag it into place on the paper, with a live preview of every line.
 - **Handwriting and line art.** Notes, signatures and sketches are drawn as one line down the middle of each stroke, the way they were written, instead of being outlined or filled in. The editor measures the strokes and tells you how wide they are at the size you're plotting, so you can pick a pen to match.
 - **PDFs and SVGs.** Drop one in (and for a PDF, pick a page). It plots its own exact lines (all of them, or only some colours) at its real size, or in any of the picture styles. SVGs from Inkscape, vpype, Illustrator or your own scripts keep their size, colours, curves and text.
 - **Draw and letter.** On a blank page or over a picture: lines, rectangles, circles, freehand and lettering, with a toolbar on the board. Single-stroke fonts write each letter as one line. Display, signwriting and script fonts can be outlined, filled in, hatched or traced as a single line, and it suggests a pen for the letter size.
@@ -34,6 +34,8 @@ Polar Plot is the software for a **polargraph**: a pen hangs from two belts, a m
 
 - **Pen presets.** Biro, fineliner, felt tip, alcohol marker, plus your own pens by brand and model. Each one is an ink profile: nib width, how much the ink bleeds when the pen moves slowly, the blot it leaves where it lands, the gap it needs between lines, whether its lines may cross, which way to lay rows, and how long it takes to dry. Every job that uses the pen follows its preset.
 - **A test card for each pen.** Plot one A5 sheet that tries the pen at six speeds, with different landing times, line spacings and ways of laying lines. Read the results back in and the preset is set from what's on the paper.
+- **One line.** The whole picture as a single line that never lifts off the paper ("TSP art"): it winds tightly where the picture is dark and loosely where it's light, without ever crossing itself. **Line spacing in the dark** sets how close it packs.
+- **Cut out the subject.** One tick in the Picture section finds what a photo is of (a person, a pet, a bike) and leaves the background out, so the drawing is only of that. It uses [U²-Net](https://github.com/xuebinqin/U-2-Net) (Apache-2.0) through OpenCV, so nothing extra is installed; the first time, the hub downloads its 176 MB model into its data folder (or run `python -m hub.cutout fetch` beforehand).
 - **Pen changes that wait for you.** The plotter stops at each pen change and says which pen it wants, on every open page and on your phone through [ntfy](https://ntfy.sh) if you set it up. If you have a cradle, it waits there while you swap.
 
 ### Printing and sending jobs
@@ -59,7 +61,7 @@ Polar Plot is the software for a **polargraph**: a pen hangs from two belts, a m
 
 ### Firmware
 
-- **Smooth motion over Wi-Fi.** A 40-line look-ahead planner keeps curves flowing while the hub spools each job a few lines ahead of the pen. The TMC2209 drivers are set up in software over UART: current, microstepping and quiet stealthChop.
+- **Smooth motion over Wi-Fi.** A 40-line look-ahead planner keeps curves flowing while the hub spools each job a few lines ahead of the pen. The TMC2209 drivers are set up in software over UART: current, microstepping and the chopper: quiet stealthChop by default, or **Motor drive** in the Control tab (`CHOP HYBRID` / `CHOP SPREAD`) for spreadCycle's torque at speed, which raises the speed cap from 100 to 160 mm/s.
 - **Updates over the air, with rollback.** One button in Settings sends new firmware, precompiled to MicroPython bytecode where the board supports it. If the new build crashes, fails to start, or doesn't check in within 90 s, the board puts the old files back and restarts.
 - **Plain-text protocol.** One command per line on TCP port 2323, so you can drive it with `nc` while debugging. See [firmware/README.md](firmware/README.md#protocol).
 

@@ -28,6 +28,7 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 | Over-the-air updates and rollback | `server.py` `firmware()`, `fwsafe.py`, and on the hub side `hub/firmware.py` |
 | Belt-stop homing (experimental) | `firmware/homing.py`, loaded only when `HOME` is sent |
 | Pictures → lines | `img2gcode.py` (the algorithms), `hub/pipeline.py` (jobs, pens, colours) |
+| Cutting the subject out of a photo | `hub/cutout.py` (U²-Net via OpenCV DNN; the model is downloaded on first use, not committed) |
 | Shapes and lettering | `hub/drawing.py`, fonts in `hub/fonts/` |
 | PDFs, SVGs and the network printer | `hub/documents.py` (an SVG is turned into a one-page PDF with `rsvg-convert`, then handled exactly like a PDF), `hub/printer.py`, `hub/print_job.py` |
 | G-code from elsewhere | `hub/gcode.py` (rewrites any G-code into the plotter's small dialect) |
@@ -69,6 +70,7 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 - **Motor wiring can be swapped in software** (`SWAP ON`, saved). It exchanges the STEP/DIR pins and UART addresses so that A is still the left motor. The direction flags (`INVERT_A`/`INVERT_B`) stay with the motor, not the socket.
 - **Wi-Fi hiccups freeze the plotter for a moment.** After a pause, the motion code ramps back up to speed instead of resuming at full speed, because a loaded motor that restarts abruptly loses steps. Keep that behaviour.
 - **Currents and speed caps are hard-won.** The comments next to `RUN_RMS_MA`, `HOLD_RMS_MA` and `MAX_STEPS_S` record what went wrong at lower values (slipping belts, lost steps). Don't lower them casually.
+- **The chopper is a saved setting** (`CHOP`, `CHOPPER` in `agent.py`): stealth, hybrid or spread, each with its own speed caps (`MAX_SPEED_MM_S` and `MAX_STEPS_S` are reassigned by `set_chop()`, so read them as `hw.NAME`). Anything that needs StallGuard must put the drivers in stealthChop itself and call `configure()` afterwards, as `homing.py` does.
 - **StallGuard homing is experimental.** It needs stealthChop, it's noisy at low speed, and driving into the belt stops is loud. Don't make it part of any automatic flow.
 
 ### Hub

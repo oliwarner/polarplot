@@ -148,7 +148,7 @@ SEG_MM = 4.0                 # long lines are cut into pieces this long (cord le
 YIELD_S = 0.03               # let the network run after about this much motion time
 DEFAULT_FEED = 1800.0        # mm/min until an F word is seen
 RAPID_MM_S = 60.0
-MACHINE_CMDS = ("PEN", "PAPER", "MOTORS", "SCALE", "SAVE", "HOLD", "RELEASE", "CORD", "SG", "SWAP")
+MACHINE_CMDS = ("PEN", "PAPER", "MOTORS", "SCALE", "SAVE", "HOLD", "RELEASE", "CORD", "SG", "SWAP", "CHOP")
 CONFIG_FILE = "server.json"
 PEN_SETTLE_S = 0.06         # extra time for the servo to catch up after it has been eased to its target
 SERVO_DOWN_MS = 250         # default time to ease the pen down (slow enough not to slap the board)
@@ -259,7 +259,8 @@ class Machine:
                "motors": [w.a, w.b], "steps_per_mm": hw.STEPS_PER_MM, "ip": self.ip,
                "cradle": list(self.ag.cradle) if self.ag.cradle else None,
                "parked": self.ag.park_slack is not None, "homing": self.homing,
-               "stops": self.ag.stops, "swap": hw.SWAPPED, "fw_last": fwsafe.last_result() if fwsafe else None,
+               "stops": self.ag.stops, "swap": hw.SWAPPED, "chop": hw.CHOPPER,
+               "max_speed": hw.MAX_SPEED_MM_S, "fw_last": fwsafe.last_result() if fwsafe else None,
                "started": _started_now()}
         out.update(MPY)
         try:

@@ -9,6 +9,7 @@
 #   CORD a b [mm/s]  raw cord move, mm, + = out, no safe-area check (for homing experiments)
 #   HOLD | RELEASE | SCALE steps_per_mm | SAVE | STOP (aborts a move in progress)
 #   SWAP [ON|OFF]   the motor cables are in each other's driver sockets (saved)
+#   CHOP [STEALTH|HYBRID|SPREAD]   how the drivers drive the motors (saved; see CHOPPER)
 # Coordinates: BOARD mm from the board's top-left (x right, y down); PAGE = from the paper's
 # top-left (set with PAPER). The safe-area (cord tension) check is applied to every move.
 
@@ -41,7 +42,16 @@ R_SENSE = 0.11             # ohms; set 0.10 if the sense resistors read R100
 RUN_RMS_MA = 600           # motor is rated 0.7 A per phase (450 lost steps at 80-100 mm/s)
 HOLD_RMS_MA = 450          # holding current: the same as running. At 250 mA a still motor carrying
                            # a loaded belt (top or far side of the board) slipped about 11 mm
-SPREADCYCLE = False        # False: stealthChop (quiet)
+# How the drivers drive the motors (CHOP, saved in agent.json):
+#   stealth: stealthChop always. Near silent, and StallGuard works, but its torque falls away with
+#            speed: at 600 mA it lost steps at 80-100 mm/s, which is why the speed caps below are low.
+#   hybrid:  stealthChop while slow, spreadCycle above HYBRID_ABOVE_MM_S. Quiet when drawing detail,
+#            full torque on fast moves.
+#   spread:  spreadCycle always. The most torque at speed; louder (a hiss and a whine).
+# Outside stealth the faster caps (FAST_*) apply. HOME switches to stealthChop while it runs.
+CHOPPER = "stealth"
+CHOPPERS = ("stealth", "hybrid", "spread")
+HYBRID_ABOVE_MM_S = 30     # the speed the driver changes over at (the busier motor's)
 MICROSTEPS = 16            # real pulses at 1/16; the driver interpolates to 256 (smoother than 1/4)
 INTERPOLATE = True
 
@@ -60,6 +70,8 @@ GO_SPEED_MM_S = 60         # gondola speed for goto and trace
 SEG_MM = 2.0               # a straight XY line is cut into segments this long
 RAMP_SEGS = 6              # segments used to speed up and slow down along a path
 MAX_STEPS_S = 8500         # safety cap on the step rate of the busier motor (about 105 mm/s at 80 steps/mm)
+FAST_MAX_STEPS_S = 12800   # ... in hybrid or spreadCycle (160 mm/s). Not yet proven on the board: if
+                           # fast moves lose steps, lower this before blaming the chopper
 RECOVER_AFTER_US = 3000    # a hold-up longer than this mid-move counts as a stop: ramp back up after it
 RECOVER_V0 = 400           # steps/s to restart from (5 mm/s)
 RECOVER_ACC = 24000        # steps/s^2 back up to speed (300 mm/s^2, the planner's acceleration)
@@ -74,12 +86,15 @@ MOTOR_B = (578.5, 32.0)       # right cord exit
 
 SAVE_FILE = "agent.json"
 MAX_SPEED_MM_S = 100       # no command may exceed this (at 600 mA: 100 mm/s held over 1.5 m, 130 lost steps)
+FAST_MAX_SPEED_MM_S = 160  # ... in hybrid or spreadCycle, where torque holds up with speed (see CHOPPER)
+SLOW_CAPS = (MAX_SPEED_MM_S, MAX_STEPS_S)
 DRAW_SPEED_MM_S = 30        # default speed for POLY
 
 REG_GCONF, REG_GSTAT = 0x00, 0x01
 REG_IHOLD_IRUN, REG_TPOWERDOWN = 0x10, 0x11
 REG_CHOPCONF, REG_DRV_STATUS = 0x6C, 0x6F
 REG_TCOOLTHRS, REG_SGTHRS, REG_SG_RESULT = 0x14, 0x40, 0x41
+REG_TPWMTHRS = 0x13
 
 MRES = {256: 0, 128: 1, 64: 2, 32: 3, 16: 4, 8: 5, 4: 6, 2: 7, 1: 8}
 
@@ -139,10 +154,16 @@ def cs_from_ma(ma):
 
 def configure(bus, addr):
     gconf = (1 << 6) | (1 << 7)
-    if SPREADCYCLE:
-        gconf |= 1 << 2
+    if CHOPPER == "spread":
+        gconf |= 1 << 2                        # en_SpreadCycle
+    # hybrid: stealthChop until the step interval drops below TPWMTHRS. TSTEP counts 12 MHz clocks
+    # per 1/256 microstep, so a speed of v mm/s is 12e6 / (v * steps/mm * 256 / MICROSTEPS)
+    thrs = 0
+    if CHOPPER == "hybrid":
+        thrs = min(0xFFFFF, int(12_000_000 / (HYBRID_ABOVE_MM_S * STEPS_PER_MM * 256 / MICROSTEPS)))
     bus.write(addr, REG_GSTAT, 0x07)
     bus.write(addr, REG_GCONF, gconf)
+    bus.write(addr, REG_TPWMTHRS, thrs)
     bus.write(addr, REG_IHOLD_IRUN,
               cs_from_ma(HOLD_RMS_MA) | (cs_from_ma(RUN_RMS_MA) << 8) | (8 << 16))
     bus.write(addr, REG_TPOWERDOWN, 20)
@@ -416,6 +437,8 @@ class Agent:
         self.cradle = tuple(d["cradle"]) if d.get("cradle") else None
         self.stops = d.get("stops")
         self.set_swap(bool(d.get("swap")))
+        if d.get("chop") in CHOPPERS and d["chop"] != CHOPPER:
+            self.set_chop(d["chop"])
         if d.get("pen"):
             self.world.set_home(*d["pen"])
             if d.get("parked") is not None:          # in the cradle with the cords slackened by this much
@@ -429,6 +452,14 @@ class Agent:
         SWAPPED = on
         ADDR_A, ADDR_B = (WIRING[1][2], WIRING[0][2]) if on else (WIRING[0][2], WIRING[1][2])
         self.plot.wire()
+
+    def set_chop(self, mode):
+        """stealth | hybrid | spread (see CHOPPER): set both drivers up for it, with its speed caps."""
+        global CHOPPER, MAX_SPEED_MM_S, MAX_STEPS_S
+        CHOPPER = mode
+        MAX_SPEED_MM_S, MAX_STEPS_S = SLOW_CAPS if mode == "stealth" else (FAST_MAX_SPEED_MM_S, FAST_MAX_STEPS_S)
+        for addr in (ADDR_A, ADDR_B):
+            configure(self.bus, addr)
 
     def seated_xy(self):
         """Where the pen really is: while parked the cords are longer than the pen's position needs."""
@@ -458,7 +489,7 @@ class Agent:
         with open(SAVE_FILE, "w") as f:
             json.dump({"pen": [x, y] if x is not None else None, "paper": self.world.paper,
                        "cradle": list(self.cradle) if self.cradle else None, "parked": self.park_slack, "stops": self.stops,
-                       "steps_per_mm": STEPS_PER_MM, "swap": SWAPPED,
+                       "steps_per_mm": STEPS_PER_MM, "swap": SWAPPED, "chop": CHOPPER,
                        "cord_mm_per_rev": FULL_STEPS_PER_REV * MICROSTEPS / STEPS_PER_MM,
                        "motors": [list(self.world.a), list(self.world.b)]}, f)
 
@@ -588,6 +619,15 @@ class Agent:
                     self.set_swap(on)
                     self.save()
             return "motors swapped (left motor on driver socket B)" if SWAPPED else "motors not swapped"
+        if cmd == "CHOP":                          # CHOP [STEALTH|HYBRID|SPREAD]: see CHOPPER
+            if args:
+                mode = args[0].lower()
+                if mode not in CHOPPERS:
+                    raise ValueError("CHOP STEALTH, HYBRID or SPREAD")
+                if mode != CHOPPER:
+                    self.set_chop(mode)
+                    self.save()
+            return "%s, up to %d mm/s" % (CHOPPER, MAX_SPEED_MM_S)
         if cmd == "SG":
             out = {}
             for name, addr in (("A", ADDR_A), ("B", ADDR_B)):

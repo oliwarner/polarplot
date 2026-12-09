@@ -59,6 +59,16 @@
       if (r) act(() => Promise.reject(new Error(r.reply)));
     } else act(async () => r, on ? "Motors swapped: try a small jog" : "Motors back to normal: try a small jog");
   }
+  // how the drivers drive the motors (firmware CHOP): quiet, or more torque so it can go faster
+  const CHOPS = [["stealth", "Quiet (stealthChop), up to 100 mm/s"], ["hybrid", "Quiet when slow, strong when fast"], ["spread", "Strong always (spreadCycle), louder"]];
+  async function setChop(e) {
+    const mode = e.target.value;
+    const r = await act(() => api.post("/api/plotter/command", { line: `CHOP ${mode.toUpperCase()}` }));
+    if (!r || String(r.reply).startsWith("error")) {
+      e.target.value = live.plotter?.chop ?? "stealth";
+      if (r) act(() => Promise.reject(new Error(r.reply)));
+    } else act(async () => r, `Motor drive: ${r.reply}`);
+  }
   const paperFromPen = () => act(() => api.post("/api/plotter/paper-from-pen"), "Default paper corner set to the pen position");
   // ---- pen lift: nudge the servo by hand to find where the nib touches (gondola flat) and where it clears
   let servo = $state(null); // {gpio, up, down, down_ms, up_ms, extra} as saved on the plotter
@@ -236,6 +246,15 @@
     onchange={(e) => swapMotors(e)} /> Left and right motors swapped</label>
   <p class="muted small">Tick this if the motor cables are in each other's driver sockets (jogging left
     moves the pen right). It's saved on the plotter. Check it afterwards with a small jog.</p>
+  {#if live.plotter?.chop}
+    <label class="small" for="chop">Motor drive</label>
+    <select id="chop" value={live.plotter.chop} disabled={!can} onchange={(e) => setChop(e)}>
+      {#each CHOPS as [m, label]}<option value={m}>{label}</option>{/each}
+    </select>
+    <p class="muted small">Quiet drive loses strength with speed. The strong modes keep it, so drawing and travel can go up to
+      {live.plotter.chop === "stealth" ? 160 : live.plotter.max_speed} mm/s (set the speeds in Settings). Saved on the plotter.
+      Try a fast test card first: if lines come out shifted, it's losing steps.</p>
+  {/if}
 </section>
 
 <style>
