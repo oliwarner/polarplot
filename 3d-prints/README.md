@@ -6,6 +6,9 @@ The printed parts from the plotter this project was built on. They're optional: 
 |---|---|---|
 | [`plotter-box.stl`](plotter-box.stl) | The case for the electronics (ESP32-C3, the two TMC2209 drivers and the buck converter) | 94 × 57 × 37 |
 | [`plotter-m10-weight.stl`](plotter-m10-weight.stl) | The weight that hangs below the gondola to keep the belts tight (it takes M10 hardware) | 15 × 15 × 45 |
+| [`pen-lift/`](pen-lift) | A rolling pen lift for an SG90 servo: the horn carries a small ball caster, so it rolls on the board instead of dragging (see [the hardware guide](../hardware/README.md#pen-lift)): | |
+| | [`pen-lift-caster-horn.step`](pen-lift/pen-lift-caster-horn.step): the horn, with the lower half of the caster | 22 × 18 × 7 |
+| | [`pen-lift-caster-cap.step`](pen-lift/pen-lift-caster-cap.step): the caster's cap, screwed on top | 9 × 18 × 7 |
 | [`pen-holders/`](pen-holders) | Pen holders for the gondola, one per pen type: | |
 | | [`plotter-pen-collet.step`](pen-holders/plotter-pen-collet.step): a collet-style holder | 73 × 34 × 44 |
 | | [`plotter-pen-bic-4way.step`](pen-holders/plotter-pen-bic-4way.step): a Bic 4-colour pen | 29 × 29 × 83 |

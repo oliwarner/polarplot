@@ -137,3 +137,14 @@ Mount the servo on the gondola so its horn lifts the pen off the paper. The setu
 2. Nudge it back until the pen just clears the paper, then **Save as up**.
 
 Keep the servo inside its travel. If it buzzes at one end, it's against its stop.
+
+### A rolling tip for the horn
+
+The servo lifts the pen by pushing on the board and tipping the gondola away from it. A plain ball or nub on the horn then slides across the paper on every move with the pen up, which drags the gondola and can scuff the paper. [`3d-prints/pen-lift/`](../3d-prints/pen-lift/) has a horn with a tiny ball caster on the end instead: an 8 mm steel ball sits on four 3 mm balls, so it rolls in any direction.
+
+- **You need:** an 8 mm steel ball (a bearing ball), four 3 mm steel balls, two M2 × 10 pan-head screws, and a little grease.
+- **Printing:** no supports. Print the horn with its hub on the bed and the cap with its flat face on the bed. Use 100% infill or at least 4 walls, so the screw holes and the thin rim at the front stay strong. The horn's spline bore is the same as on the original printed horn; if it's loose or tight on your servo, scale it by a percent or two.
+- **Assembly:** put a smear of grease in each small pocket and sit a 3 mm ball in each. Drop the 8 mm ball into the horn, press the cap on so its top 3 mm ball sits against the big one, and screw the cap down. The big ball should turn freely in every direction, with about half a millimetre of play.
+- **Fitting:** the ball's centre is 15.8 mm from the servo's axis, the same reach as the original ball horn, and its tip is 19.8 mm out (about a millimetre shorter). The caster stands 14 mm tall on the side of the horn away from the servo. Set the horn on the spline so that it points straight at the board when the pen is up: the caster rolls properly for pushes up to 30° off that line, and beyond that its housing would touch the board.
+- **Then retune** the up and down positions as above, since the tip sits in a slightly different place.
+
