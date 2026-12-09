@@ -10,6 +10,7 @@ Modes
   hatch   : tone-dependent hatching, 1 to 4 layers at different angles (engraving look)
   both    : contours + hatching
   centreline : handwriting / line art: one line down the middle of each dark stroke
+  oneline    : the whole picture as one unbroken line that never lifts ("TSP art")
 
 Coordinates in the output are millimetres, origin at the TOP-LEFT of the drawing
 area, X to the right, Y DOWN (same as the image). The firmware adds the offset
@@ -1228,6 +1229,196 @@ def _bend(row, body, sp, how):
 
 
 # --------------------------------------------------------------------------- #
+# One line: the whole picture as a single unbroken pen stroke ("TSP art")
+# --------------------------------------------------------------------------- #
+ONELINE_MAX_POINTS = 60000      # the tour is improved in Python: past this it gets slow (spacing is raised)
+
+
+ONELINE_GAMMA = 2.0             # points per area follow darkness to this power (see _stipple)
+
+
+def _stipple(dark, spacing_px, max_points, seed=1, iters=10, gamma=None):
+    """Points spread over the picture, more of them where it's darker. In theory the line through n
+    points an area holds is about sqrt(n) long, so for ink to follow darkness n would follow it
+    squared. That (ONELINE_GAMMA) also keeps the light parts light, so the subject stands out.
+    Started at random, then moved towards the (weighted) centres of their own Voronoi cells a few
+    times (Lloyd's method), which spaces them evenly. -> Nx2 float array, pixels."""
+    # points live on pixels while they're spaced out: work at least 4 pixels apart (up to ~8 Mpx)
+    f = max(1, min(int(math.ceil(4.0 / spacing_px)), int((8e6 / dark.size) ** 0.5)))
+    if f > 1:
+        dark = cv2.resize(dark, None, fx=f, fy=f, interpolation=cv2.INTER_LINEAR)
+        spacing_px *= f
+    h, w = dark.shape
+    want = dark ** (ONELINE_GAMMA if gamma is None else gamma)
+    want[dark < 0.06] = 0                         # paper stays paper: no points in the near-white
+    n = int(want.sum() / (spacing_px * spacing_px * 0.87))
+    n = min(n, max_points)
+    if n < 3:
+        return np.zeros((0, 2), np.float32)
+    rng = np.random.default_rng(seed)
+    flat = want.ravel() / want.sum()
+    idx = rng.choice(flat.size, size=n, replace=False, p=flat)
+    pts = np.stack([idx % w, idx // w], 1).astype(np.float64) + rng.random((n, 2))
+    # A centroidal Voronoi spacing puts points at a density of about the square root of the weight
+    # (Gersho), so weigh by the square of where they're wanted.
+    wt = (want * want).ravel()
+    ys, xs = np.indices((h, w))
+    xs, ys = xs.ravel().astype(np.float64), ys.ravel().astype(np.float64)
+    for _ in range(iters):
+        seeds = np.ones((h, w), np.uint8)
+        ix = np.clip(pts[:, 0].astype(int), 0, w - 1)
+        iy = np.clip(pts[:, 1].astype(int), 0, h - 1)
+        seeds[iy, ix] = 0
+        # every pixel's nearest point: the labels count the zero pixels in scan order
+        _, lab = cv2.distanceTransformWithLabels(seeds, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+        order = np.flatnonzero(seeds.ravel() == 0)              # label k+1 is the k-th seed pixel
+        lab = lab.ravel() - 1
+        m = np.bincount(lab, wt, len(order))
+        cx = np.bincount(lab, wt * xs, len(order))
+        cy = np.bincount(lab, wt * ys, len(order))
+        ok = m > 1e-12
+        new = np.stack([cx[ok] / m[ok] + 0.5, cy[ok] / m[ok] + 0.5], 1)
+        pts = new                       # points that landed on the same pixel merged: a few fewer
+    return np.unique((pts / f).astype(np.float32), axis=0)
+
+
+def _neighbours(pts, w, h):
+    """Each point's Delaunay neighbours: the only links a short, uncrossed tour needs to consider.
+    pts must be distinct (float32)."""
+    sub = cv2.Subdiv2D((-2, -2, int(w) + 4, int(h) + 4))
+    sub.insert([(float(x), float(y)) for x, y in pts])
+    key = {(float(x), float(y)): i for i, (x, y) in enumerate(pts.astype(np.float32))}
+    nb = [set() for _ in range(len(pts))]
+    for x1, y1, x2, y2 in sub.getEdgeList():
+        a, b = key.get((float(x1), float(y1))), key.get((float(x2), float(y2)))
+        if a is not None and b is not None:
+            nb[a].add(b)
+            nb[b].add(a)
+    return [list(s) for s in nb]
+
+
+def _hilbert_order(pts, size):
+    """Indices of pts along a Hilbert curve: a fair first tour, since it keeps near points near."""
+    order = 1 << max(1, int(math.ceil(math.log2(max(size, 2)))))
+    x = np.clip(pts[:, 0].astype(np.int64), 0, order - 1)
+    y = np.clip(pts[:, 1].astype(np.int64), 0, order - 1)
+    d = np.zeros(len(pts), np.int64)
+    s = order // 2
+    while s > 0:
+        rx = (x & s) > 0
+        ry = (y & s) > 0
+        d += s * s * ((3 * rx) ^ ry)
+        flip = ~ry
+        swap_x = np.where(flip & rx, s - 1 - x, x)
+        swap_y = np.where(flip & rx, s - 1 - y, y)
+        x, y = np.where(flip, swap_y, swap_x), np.where(flip, swap_x, swap_y)
+        s //= 2
+    return np.argsort(d, kind="stable")
+
+
+def _two_opt(pts, tour, nbrs, passes=6):
+    """2-opt on neighbour lists with don't-look bits: wherever two links of the tour cross (or could
+    be swapped for two shorter ones between neighbours), reverse the stretch between them. Removing
+    crossings is what makes the line read as one calm stroke rather than a tangle."""
+    n = len(tour)
+    X, Y = pts[:, 0].tolist(), pts[:, 1].tolist()
+    pos = np.empty(n, np.int64)
+    pos[tour] = np.arange(n)
+    t = tour.copy()
+    look = [True] * n
+    stack = list(range(n))
+
+    def dist(a, b):
+        return math.hypot(X[a] - X[b], Y[a] - Y[b])
+
+    budget = passes * n
+    while stack and budget > 0:
+        a = stack.pop()
+        if not look[a]:
+            continue
+        look[a] = False
+        budget -= 1
+        for direction in (1, -1):
+            pa = int(pos[a])
+            an = int(t[(pa + direction) % n])            # a's neighbour on the tour, this way round
+            d_a = dist(a, an)
+            improved = False
+            for c in nbrs[a]:
+                d_ac = dist(a, c)
+                if d_ac >= d_a:
+                    continue
+                pc = int(pos[c])
+                cn = int(t[(pc + direction) % n])
+                if cn == a or c == an:
+                    continue
+                gain = d_a + dist(c, cn) - d_ac - dist(an, cn)
+                if gain > 1e-9:
+                    # new links a-c and an-cn. Seen going forwards the two old links are x->x' and
+                    # y->y'; the stretch x'..y is reversed (or y'..x, the same loop the other way)
+                    px, py = (pa, pc) if direction == 1 else (int(pos[an]), int(pos[cn]))
+                    i, j = (px + 1, py) if px < py else (py + 1, px)
+                    if i < j:
+                        seg = t[i:j + 1][::-1].copy()
+                        t[i:j + 1] = seg
+                        pos[seg] = np.arange(i, j + 1)
+                    for v in (a, an, c, cn):
+                        if not look[v]:
+                            look[v] = True
+                            stack.append(v)
+                    improved = True
+                    break
+            if improved:
+                break
+    return t
+
+
+def _catmull(p, step):
+    """A smooth curve through every point (centripetal Catmull-Rom), sampled about every `step`."""
+    if len(p) < 3:
+        return p
+    q = np.vstack([p[0] * 2 - p[1], p, p[-1] * 2 - p[-2]]).astype(np.float64)
+    out = [q[1:2]]
+    for k in range(1, len(q) - 2):
+        p0, p1, p2, p3 = q[k - 1], q[k], q[k + 1], q[k + 2]
+        seg = math.hypot(*(p2 - p1))
+        m = max(1, int(math.ceil(seg / step)))
+        t0 = 0.0
+        t1 = t0 + max(math.hypot(*(p1 - p0)), 1e-6) ** 0.5
+        t2 = t1 + max(seg, 1e-6) ** 0.5
+        t3 = t2 + max(math.hypot(*(p3 - p2)), 1e-6) ** 0.5
+        tt = np.linspace(t1, t2, m + 1)[1:, None]
+        a1 = (t1 - tt) / (t1 - t0) * p0 + (tt - t0) / (t1 - t0) * p1
+        a2 = (t2 - tt) / (t2 - t1) * p1 + (tt - t1) / (t2 - t1) * p2
+        a3 = (t3 - tt) / (t3 - t2) * p2 + (tt - t2) / (t3 - t2) * p3
+        b1 = (t2 - tt) / (t2 - t0) * a1 + (tt - t0) / (t2 - t0) * a2
+        b2 = (t3 - tt) / (t3 - t1) * a2 + (tt - t1) / (t3 - t1) * a3
+        out.append((t2 - tt) / (t2 - t1) * b1 + (tt - t1) / (t2 - t1) * b2)
+    return np.vstack(out)
+
+
+def oneline_paths(gray, spacing_px, blur, step_px, max_points=ONELINE_MAX_POINTS, smooth=True):
+    """The picture as ONE continuous line ("TSP art"): points packed densely where it's dark, joined
+    into a single short tour that doesn't cross itself, cut open at its longest link, started at the
+    left, and drawn as a smooth curve. -> [Nx2 path] in pixels (one path, or none)."""
+    dark = _dark_map(gray, blur).astype(np.float64)
+    h, w = dark.shape
+    pts = _stipple(dark, spacing_px, max_points)
+    n = len(pts)
+    if n < 3:
+        return []
+    tour = _hilbert_order(pts, max(w, h))
+    tour = _two_opt(pts, tour, _neighbours(pts, w, h))
+    p = pts[tour].astype(np.float64)
+    # open the loop where it jumps furthest (usually across blank paper), and start at the left
+    gaps = np.hypot(*(np.roll(p, -1, 0) - p).T)
+    k = int(np.argmax(gaps))
+    p = np.roll(p, -(k + 1), 0)
+    if p[-1, 0] < p[0, 0]:
+        p = p[::-1]
+    return [_catmull(p, step_px) if smooth else p]
+
+
+# --------------------------------------------------------------------------- #
 # Output
 # --------------------------------------------------------------------------- #
 def build_paths(gray, width, height, mode="hatch", margin=0.0, pen=0.5, levels=4,
@@ -1272,6 +1463,11 @@ def build_paths(gray, width, height, mode="hatch", margin=0.0, pen=0.5, levels=4
     if mode == "centreline":
         paths += centreline_paths(gray, blur, simplify, min_len / s, threshold, measured)
         keep_all = True                          # already filtered (short marks of their own are kept)
+    if mode == "oneline":
+        # spacing: how far apart the points are where it's darkest (the line is about that far from itself)
+        sp = spacing if spacing else max(0.5, pen * 1.3)
+        paths += oneline_paths(gray, sp / s, blur, step_px=0.5 / s)
+        keep_all = True                          # one path, already in order
     if mode == "fuzz":
         paths += fuzz_paths(gray, spacing_mm / s, amp_mm / s, pen_px, blur, one_way=one_way)
         in_order = True                          # already in row order; don't let a solver hop rows
@@ -1342,7 +1538,7 @@ def main():
     ap.add_argument("-o", "--out", default="out.gcode")
     ap.add_argument("--width", type=float, required=True, help="drawing area width, mm")
     ap.add_argument("--height", type=float, required=True, help="drawing area height, mm")
-    ap.add_argument("--mode", choices=["hatch", "contour", "both", "halftone", "fuzz", "radial", "centreline"], default="hatch")
+    ap.add_argument("--mode", choices=["hatch", "contour", "both", "halftone", "fuzz", "radial", "centreline", "oneline"], default="hatch")
     ap.add_argument("--margin", type=float, default=0, help="blank border inside the area, mm")
     ap.add_argument("--pen", type=float, default=0.5, help="pen line width, mm (sets hatch spacing)")
     ap.add_argument("--levels", type=int, default=4, help="contour levels")

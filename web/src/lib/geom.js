@@ -49,6 +49,7 @@ export const MODES = [
   ["fuzz", "Linear fuzz"],
   ["radial", "Radial fuzz"],
   ["centreline", "Handwriting"],
+  ["oneline", "One line"],
   ["neat", "Colour in: neat"],
   ["contour_fill", "Colour in: following the shape"],
   ["scrub", "Colour in: scrubbed"],

@@ -967,6 +967,20 @@ async def image_info(iid: str):
     return out
 
 
+@app.get("/api/images/{iid}/subject")
+async def image_subject(iid: str):
+    """What Trim keeps once the subject is cut out. The first call for a picture runs the cut-out
+    model (and, the very first time, downloads it), so it can take a while; after that it's cached."""
+    p = image_path(iid)
+    if not p:
+        raise HTTPException(404)
+    try:
+        box = await asyncio.get_running_loop().run_in_executor(hub.pool, pipeline.subject_box, str(p))
+    except Exception as e:  # noqa
+        raise HTTPException(400, f"cut-out failed: {e}")
+    return {"trim": box}
+
+
 @app.post("/api/generate")
 async def generate(req: dict = Body(...)):
     """Image + parameters + placement -> preview (kept for a while, so it can become a job)."""
