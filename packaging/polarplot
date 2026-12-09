@@ -1,8 +1,10 @@
 #!/bin/sh
-# polarplot: the command the .deb installs (/usr/bin/polarplot). Everything lives in /opt/polarplot,
-# with its own Python; your settings, jobs and the plotter's keys in ~/.config and ~/.local/share/polarplot.
+# polarplot: the command for an installed Polar Plot (the .deb links it as /usr/bin/polarplot; the
+# tarball's install.sh links it into ~/.local/bin or /usr/local/bin). It lives in <install>/bin, and
+# everything else is beside it, with its own Python. Your settings, jobs and the plotter's keys are kept
+# in ~/.config/polarplot and ~/.local/share/polarplot.
 set -e
-P=/opt/polarplot
+P=$(dirname "$(dirname "$(readlink -f "$0")")")
 PY="$P/venv/bin/python"
 export PYTHONPATH="$P"
 
@@ -12,6 +14,12 @@ case "${1:-}" in
   setup)
     shift; exec "$PY" "$P/tools/setup_plotter.py" "$@" ;;
   service)
+    # the .deb ships the unit; any other install writes one for this user that runs this copy
+    if [ "$P" != /opt/polarplot ] || [ ! -f /usr/lib/systemd/user/polarplot-hub.service ]; then
+      mkdir -p "$HOME/.config/systemd/user"
+      sed "s#^ExecStart=.*#ExecStart=\"$P/bin/polarplot\" hub#; s#^WorkingDirectory=.*#WorkingDirectory=$P#" \
+        "$P/polarplot-hub.service" > "$HOME/.config/systemd/user/polarplot-hub.service"
+    fi
     systemctl --user daemon-reload
     systemctl --user enable --now polarplot-hub
     if ! loginctl enable-linger "$USER" 2>/dev/null; then

@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: Oli Warner <oli@thepcspy.com>
 Installed-Size: @SIZE@
-Depends: libc6 (>= 2.28), libgl1, libglib2.0-0t64 | libglib2.0-0
+Depends: libc6 (>= 2.28)
 Recommends: cups-ipp-utils, poppler-utils, avahi-daemon, librsvg2-bin
 Section: misc
 Priority: optional
@@ -14,4 +14,4 @@ Description: Polar Plot: hub and setup tools for a two-motor wall plotter
  firmware updates. "polarplot setup" puts MicroPython and the plotter's
  firmware on a new ESP32-C3 over USB.
  .
- Brings its own Python, so it doesn't touch the system's.
+ Brings its own Python and libraries, so it doesn't touch the system's.
