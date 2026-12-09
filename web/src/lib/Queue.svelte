@@ -1,10 +1,12 @@
 <script>
   // The jobs. Each is a draft until you print it (Print… places the paper, then Print starts it);
   // nothing starts by itself. Archived jobs are tucked away at the bottom.
-  import { live, ui, act, setPreview, showJob, fmtTime } from "./live.svelte.js";
+  import { live, ui, act, setPreview, showJob, fmtTime, resumeJob } from "./live.svelte.js";
   import { api } from "./api.js";
+  import { listAutosaves, dropAutosave } from "./autosave.js";
+  import PrintPanel from "./PrintPanel.svelte";
 
-  let { selectId = null, onEdit } = $props();
+  let { selectId = null, onEdit, onResume } = $props();
   let jobs = $state([]);
   let detail = $state(null); // selected job (with problems)
   let editName = $state("");
@@ -92,71 +94,38 @@
   }
   const archive = (j) => post(j.id, "archive", {}, "Archived");
   const unarchive = (j) => post(j.id, "unarchive", {}, "Back from the archive");
-  // which pen has to be in the plotter to start (or resume) at a line, for multi-pen jobs
-  async function penNote(j, line) {
-    if (!(j.pens?.length > 1)) return "";
-    const pv = await api.get(`/api/jobs/${j.id}/preview`).catch(() => null);
-    if (!pv?.changes?.length) return "";
-    let n = pv.changes[0][1];
-    for (const [at, pen] of pv.changes) if (at < line) n = pen;
-    const pen = pv.pens[n] ?? {};
-    const kind = live.penTypes?.[pen.type]?.label;
-    const what = [pen.name, kind, pen.width ? `${pen.width} mm` : ""].filter(Boolean).join(", ");
-    return `\n\nPut in pen ${n + 1}${what ? ` (${what})` : ""} first. It will ask for the others as it goes (${pv.pens.length} pens).`;
-  }
-
-  // ---- printing a draft: its paper's place on the board is settled here first
+  // ---- printing a draft (PrintPanel: where the paper goes on the board, then Print)
   const printable = (j) => j?.state === "draft";
   const isHead = $derived(printable(detail));
-  let firstPen = $state("");
-  $effect(() => {
-    const d = detail;
-    firstPen = "";
-    if (printable(d)) penNote(d, 0).then((t) => (firstPen = t.trim()));
-  });
-  let placeTimer;
-  // move the paper: the board shows it at once; the job is saved (and re-checked) a moment later
-  function placePaper(x, y, thickness = detail?.paper.thickness ?? 0) {
-    if (!detail) return;
-    const paper = { ...detail.paper, x: Math.round(+x * 10) / 10, y: Math.round(+y * 10) / 10,
-      thickness: Math.max(0, Math.round((+thickness || 0) * 10) / 10) };
-    detail = { ...detail, paper };
-    ui.paper = { ...paper };
-    clearTimeout(placeTimer);
-    placeTimer = setTimeout(async () => {
-      const id = detail.id;
-      if (!(await act(() => api.patch(`/api/jobs/${id}`, { paper })))) return;
-      const d = await showJob(id);
-      if (d && detail?.id === id) detail = d;
-    }, 400);
-  }
-  function cornerFromPen() {
-    const pen = live.plotter?.pen;
-    if (pen) placePaper(pen[0], pen[1]);
-  }
-  // the paper type it'll be printed on: the drawing is made again for it
-  let mediaBusy = $state(false);
-  async function setMedia(m) {
-    mediaBusy = true;
-    const d = await act(() => api.post(`/api/jobs/${detail.id}/media`, { media: m }));
-    mediaBusy = false;
-    if (!d) return;
-    const fresh = await showJob(d.id);
-    if (fresh && detail?.id === d.id) detail = fresh;
-  }
-  const canStart = $derived(live.connected && live.spool.phase === "idle" && !(detail?.problems?.length));
-  async function start(j) {
-    await post(j.id, "start", {}, "Printing");
-    select(j.id);
-  }
   // resume where it stopped, or from a line chosen in the detail panel (1-based for people)
   let resumeLine = $state("");
-  async function resume(j, line = j.progress.lines_done + 1) {
-    line = Math.min(Math.max(1, Math.round(+line) || 1), j.stats.lines);
-    const note = await penNote(j, line - 1);
-    if (!confirm(`Resume “${j.name}” from line ${line} of ${j.stats.lines}?\n\nThe pen lifts, travels to that point and carries on. Is the pen position right?${note}`)) return;
-    await post(j.id, "resume", { from_line: line - 1 }, "Resumed");
-    select(j.id);
+  async function resume(j, line) {
+    if (await resumeJob(j, line)) select(j.id);
+  }
+  // the editor's steps open on jobs made from a picture or G-code; a blank-page drawing has its own editor
+  const wizard = (j) => j.source?.type !== "drawing";
+  function printIt(j) {
+    if (wizard(j)) onEdit?.(j, "print");
+    else select(j.id);
+  }
+
+  // ---- unsaved work (autosaves): new jobs never saved, and changes to saved ones
+  let autosaves = $state([]);
+  $effect(() => {
+    void live.autosavesRev;
+    void live.jobsRev;
+    listAutosaves().then((a) => (autosaves = a));
+  });
+  const unsavedFor = $derived(Object.fromEntries(autosaves.filter((a) => a.job_id).map((a) => [a.job_id, a])));
+  const ago = (t) => {
+    const s = Math.max(0, Date.now() / 1000 - t);
+    return s < 90 ? "just now" : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 * 1.5 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`;
+  };
+  async function discard(a) {
+    const what = a.job_id ? `your unsaved changes to “${a.name || "this job"}”? The saved job stays as it was.` : `the unsaved job “${a.name || "untitled"}”?`;
+    if (!confirm(`Throw away ${what}`)) return;
+    await dropAutosave(a.key);
+    autosaves = autosaves.filter((x) => x.key !== a.key);
   }
 
   const pct = (j) => Math.round((100 * (j.id === live.spool.job_id ? live.spool.lines_done : j.progress.lines_done)) / Math.max(1, j.stats.lines));
@@ -176,6 +145,7 @@
           {#if ["stopped", "interrupted", "failed"].includes(j.state)}· at line {j.progress.lines_done}{/if}
           {#if j.state === "done" && j.progress.finished}· printed {when(j.progress.finished)}{/if}
           {#if j.pens?.length > 1}· <span class="dots" title="{j.pens.length} pens">{#each j.pens as pen}<span style="background:{pen.color}"></span>{/each}</span>{/if}
+          {#if unsavedFor[j.id]}· <span class="badge unsaved" title="changed {ago(unsavedFor[j.id].saved)}, not saved yet">unsaved changes</span>{/if}
           {#if j.printed}· sent from a device, on {j.paper.preset === "Custom" ? `${j.paper.w} × ${j.paper.h} mm` : j.paper.preset}{/if}
         </span>
         {#if ["printing", "paused"].includes(j.state)}<span class="bar"><span style="width:{pct(j)}%"></span></span>{/if}
@@ -195,8 +165,7 @@
         <button class="primary" onclick={() => act(() => api.post("/api/plotter/resume"))}>Resume</button>
         <button class="danger" onclick={() => act(() => api.post("/api/plotter/stop"))}>Stop</button>
       {:else if j.state === "draft"}
-        <button class="primary" title="place the paper and print" onclick={() => select(j.id)}>Print…</button>
-        <button title="edit the drawing, paper or placement" onclick={() => onEdit?.(j)}>Edit</button>
+        <button class="primary" title="place the paper and print (or change it first)" onclick={() => printIt(j)}>Print…</button>
         <button title="archive: out of the way, not deleted" aria-label="archive" onclick={() => archive(j)}>Archive</button>
       {:else}
         {#if ["stopped", "interrupted", "failed"].includes(j.state)}
@@ -209,6 +178,28 @@
   </li>
 {/snippet}
 
+{#if autosaves.length}
+  <h3>Not saved yet</h3>
+  <ul class="unsaved">
+    {#each autosaves as a (a.key)}
+      <li>
+        <button class="pick" onclick={() => onResume?.(a.key)}>
+          {#if a.image_id}<img src="/api/images/{a.image_id}" alt="" loading="lazy" />{:else if a.job_id}<img src="/api/jobs/{a.job_id}/thumb.png" alt="" loading="lazy" />{/if}
+          <span class="info">
+            <span class="nm">{a.job_id ? `Changes to ${a.name || "a job"}` : a.name || "Untitled"}</span>
+            <span class="muted small">{a.job_id ? "not saved into the job yet" : "a new job, never saved"} · {ago(a.saved)}</span>
+          </span>
+        </button>
+        <span class="acts">
+          <button class="primary" onclick={() => onResume?.(a.key)}>Carry on</button>
+          <button onclick={() => discard(a)}>Discard</button>
+        </span>
+      </li>
+    {/each}
+  </ul>
+  <p class="muted small">Unsaved work is kept for a week.</p>
+{/if}
+
 {#if active.length}
   <h3>Printing</h3>
   <ul>{#each active as j (j.id)}{@render item(j)}{/each}</ul>
@@ -218,7 +209,7 @@
   <section class="detail">
     <input class="jobname" bind:value={editName} disabled={!editable} onchange={rename} />
     <div class="row wrap">
-      {#if editable}<button class="primary" onclick={() => onEdit?.(detail)}>Edit</button>{/if}
+      {#if editable}<button class="primary" onclick={() => onEdit?.(detail, wizard(detail) ? "print" : null)}>Edit</button>{/if}
       <a class="btn" href="/api/jobs/{detail.id}/gcode" download>G-code</a>
       <button onclick={() => post(detail.id, "duplicate", {}, "Duplicated")}>Duplicate</button>
       <button title="print just part of it, exactly as the whole would draw it there, on a small bit of paper" disabled={!!partFor} onclick={startPart}>Test a part</button>
@@ -247,46 +238,8 @@
       </div>
     {/if}
     {#if isHead}
-      <div class="startbox">
-        <h3>Print</h3>
-        <p class="small">
-          <strong>{detail.paper.preset === "Custom" ? `${detail.paper.w} × ${detail.paper.h} mm` : detail.paper.preset}</strong>
-        </p>
-        <div class="grid2">
-          <label for="sx">Top-left on board</label>
-          <div class="row">
-            <input id="sx" type="number" step="0.5" value={detail.paper.x} onchange={(e) => placePaper(e.target.value, detail.paper.y)} />
-            <input type="number" step="0.5" value={detail.paper.y} onchange={(e) => placePaper(detail.paper.x, e.target.value)} />
-          </div>
-          <label for="smed" title="how ink behaves on it: the drawing is made again for it">Paper type</label>
-          <select id="smed" disabled={mediaBusy} value={detail.paper.media || "printer"} onchange={(e) => setMedia(e.target.value)}>
-            {#each Object.entries(live.media ?? {}) as [k, m]}<option value={k}>{m.label}</option>{/each}
-          </select>
-          <label for="sth" title="how far the drawing surface stands off the board: 0 for paper, the depth of a box canvas">Thickness (mm)</label>
-          <div class="row">
-            <input id="sth" type="number" step="1" min="0" value={detail.paper.thickness ?? 0}
-              onchange={(e) => placePaper(detail.paper.x, detail.paper.y, e.target.value)} />
-            <span class="muted small">{detail.paper.thickness > 0 ? "the belts are adjusted for it" : "paper, flat on the board"}</span>
-          </div>
-        </div>
-        <div class="row">
-          <button disabled={!live.plotter?.pen} onclick={cornerFromPen}>Corner = pen position</button>
-          <span class="muted small">jog the pen onto the paper's top-left corner first</span>
-        </div>
-        {#if mediaBusy}<p class="muted small">Making the drawing again for that paper…</p>{/if}
-        {#each detail.problems || [] as pr}<p class="warn small">Can't print: {pr}.</p>{/each}
-        {#each detail.cautions || [] as c}<p class="caution small">⚠ {c}</p>{/each}
-        <ol class="small checks">
-          <li>The paper is stuck down where the board shows it.</li>
-          <li>The green marker on the board is where the real pen is.</li>
-          {#if firstPen}<li>{firstPen}</li>{/if}
-        </ol>
-        <div class="row">
-          <button class="primary" disabled={!canStart} onclick={() => start(detail)}>Print</button>
-          {#if !live.connected}<span class="muted small">the plotter isn't connected</span>
-          {:else if live.spool.phase !== "idle"}<span class="muted small">another job is running</span>{/if}
-        </div>
-      </div>
+      <h3>Print</h3>
+      <PrintPanel jobId={detail.id} onStarted={(j) => select(j.id)} onJob={(n) => select(n.id)} />
     {:else}
       <p class="muted small">
         Paper: {detail.paper.preset === "Custom" ? `${detail.paper.w} × ${detail.paper.h} mm` : detail.paper.preset}
@@ -333,40 +286,6 @@
 {/if}
 
 <style>
-  .startbox {
-    border: 1px solid var(--accent);
-    background: var(--accent-soft);
-    border-radius: 6px;
-    padding: 4px 10px 8px;
-    margin: 6px 0;
-  }
-  .startbox h3 {
-    margin-top: 6px;
-  }
-  .startbox .grid2 input {
-    width: 84px;
-  }
-  .startbox .grid2 > select {
-    max-width: none;
-  }
-  .caution {
-    color: var(--warn);
-    background: #fff4e5;
-    border-radius: 4px;
-    padding: 3px 6px;
-    margin: 4px 0;
-  }
-  .checks {
-    margin: 6px 0;
-    padding-left: 18px;
-  }
-  .checks li {
-    display: list-item;
-    border: none;
-    background: none;
-    padding: 1px 0;
-    margin: 0;
-  }
   .dots {
     display: inline-flex;
     gap: 2px;
@@ -457,6 +376,10 @@
     padding: 0 4px;
     background: var(--line);
     color: var(--text);
+  }
+  .badge.unsaved {
+    background: #fdf0d5;
+    color: #8a5a00;
   }
   .badge.printing {
     background: var(--accent);

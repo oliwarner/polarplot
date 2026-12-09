@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import documents, drawing, firmware, geometry, pipeline, testcard
+from .autosave import Autosaves
 from .notify import Notifier
 from .calibration import Calibration
 from .config import DATA_DIR, DEFAULT_MEDIA, MEDIA, PAPERS, PEN_FIELDS, PEN_TYPES, Settings, pen_presets
@@ -39,6 +40,7 @@ class Hub:
         self.data = DATA_DIR
         (self.data / "images").mkdir(parents=True, exist_ok=True)
         self.store = JobStore(self.data)
+        self.autosaves = Autosaves(self.data, self.store)
         self.clients = set()
         self.link = PlotterLink(self.settings, self._on_link)
         self._last_accepted = None
@@ -1458,7 +1460,47 @@ async def delete_job(jid: str):
         raise HTTPException(409, "the job is printing")
     hub.store.delete(job)
     hub.programs.pop(jid, None)
+    hub.autosaves.delete(jid)
     await hub.broadcast_kind("jobs")
+    return {"ok": True}
+
+
+# ===================================================================== autosaves (the editor's unsaved work)
+@app.get("/api/autosave")
+async def list_autosaves():
+    return hub.autosaves.listing()
+
+
+@app.get("/api/autosave/{key}")
+async def get_autosave(key: str):
+    try:
+        a = hub.autosaves.get(key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return a                                     # null: nothing autosaved (not an error: it's asked on every open)
+
+
+@app.put("/api/autosave/{key}")
+async def put_autosave(key: str, body: dict = Body(...)):
+    try:
+        fresh = hub.autosaves.get(key) is None
+        out = hub.autosaves.put(key, body)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if fresh:                                    # other screens list it (not on every keystroke after that)
+        await hub.broadcast({"type": "autosaves"})
+    return out
+
+
+@app.delete("/api/autosave/{key}")
+async def delete_autosave(key: str):
+    try:
+        hub.autosaves.delete(key)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    await hub.broadcast({"type": "autosaves"})
     return {"ok": True}
 
 
