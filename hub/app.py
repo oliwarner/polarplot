@@ -145,8 +145,9 @@ class Hub:
         await self.broadcast(self.status_msg())
 
     async def rebooted(self, why=None):
-        """The plotter restarted (power cut, reset...). It restores the pen position it last saved,
-        which is wrong if it was moving or the gondola dropped, so ask for a check - unless the hub
+        """The plotter restarted (power cut, reset...). It restores the pen position it last saved to
+        flash (when parked, homed or set up, not after every move), which is wrong if it has moved
+        since or the gondola dropped, so ask for a check - unless the hub
         restarted it on purpose (firmware update), when the motors held the pen still."""
         if self.expect_reboot or self.updater.busy():
             await self.log("the plotter restarted for its firmware update")
