@@ -34,7 +34,7 @@ touch "$P/.packaged"           # hub.firmware.key_dir: keep keys in the user's d
 cd "$P"
 uv python install "$PYTHON"
 uv sync --frozen --no-dev --group flash --python "$PYTHON"
-"$P/venv/bin/python" -m compileall -q hub tools
+"$P/venv/bin/python" -m compileall -q hub tools img2gcode.py plotmodel.py send.py
 "$P/venv/bin/python" -c "import cv2, fastapi, uharfbuzz, esptool, mpremote; print('imports ok')"
 
 # MicroPython for the ESP32-C3, checked against firmware/micropython.json (MIT licence, shipped with it)
