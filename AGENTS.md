@@ -22,7 +22,7 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 
 | You want to change… | Look in |
 |---|---|
-| Pins, currents, microstepping, speeds, motor directions, geometry | `firmware/agent.py`, the constants at the top |
+| Pins, currents, microstepping, chopper mode, speeds, motor directions, geometry | `firmware/agent.py`, the constants at the top |
 | How a command is handled on the plotter | `firmware/server.py` `command()`; low-level machine commands are in `agent.py` `Agent.do()` |
 | Motion planning (look-ahead, ramps, step pulses) | `server.py` (queue and planner), `agent.py` `Plotter.move()` (pulses) |
 | Over-the-air updates and rollback | `server.py` `firmware()`, `fwsafe.py`, and on the hub side `hub/firmware.py` |
@@ -69,7 +69,8 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 - **Motor wiring can be swapped in software** (`SWAP ON`, saved). It exchanges the STEP/DIR pins and UART addresses so that A is still the left motor. The direction flags (`INVERT_A`/`INVERT_B`) stay with the motor, not the socket.
 - **Wi-Fi hiccups freeze the plotter for a moment.** After a pause, the motion code ramps back up to speed instead of resuming at full speed, because a loaded motor that restarts abruptly loses steps. Keep that behaviour.
 - **Currents and speed caps are hard-won.** The comments next to `RUN_RMS_MA`, `HOLD_RMS_MA` and `MAX_STEPS_S` record what went wrong at lower values (slipping belts, lost steps). Don't lower them casually.
-- **StallGuard homing is experimental.** It needs stealthChop, it's noisy at low speed, and driving into the belt stops is loud. Don't make it part of any automatic flow.
+- **The drivers switch chopper mode by speed.** `CHOP_MODE = "hybrid"`: stealthChop (quiet, but weak and easily upset at speed) below `HYBRID_MM_S`, spreadCycle above, via the TMC2209's TPWMTHRS register. `CHOP` changes it at runtime and saves it. Anything that reconfigures a driver should end with `configure()`, which puts the saved mode back.
+- **StallGuard homing is experimental.** It needs stealthChop (so `homing.py` forces it, whatever `CHOP` says), it's noisy at low speed, and driving into the belt stops is loud. Don't make it part of any automatic flow.
 
 ### Hub
 

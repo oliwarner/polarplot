@@ -97,6 +97,7 @@ class HomeRun:
             msg = bytearray([0x05, addr, hw.REG_SG_RESULT])
             msg.append(hw.crc8(msg))
             self.reqs.append(bytes(msg))
+            hw.set_chop(self.bus, addr, "stealth")      # StallGuard reads nothing in spreadCycle
             self.bus.write(addr, hw.REG_TCOOLTHRS, 0xFFFFF)
             self.bus.write(addr, hw.REG_SGTHRS, 0)
             self.bus.write(addr, hw.REG_IHOLD_IRUN, hw.cs_from_ma(hw.HOLD_RMS_MA) | (hw.cs_from_ma(ma) << 8) | (8 << 16))
