@@ -46,6 +46,11 @@ class Hub:
         self.link = PlotterLink(self.settings, self._on_link)
         self._last_accepted = None
         self.expect_reboot = False             # set while the hub restarts the plotter itself (firmware update)
+        # The last pen position the hub saw while it was trusted. The plotter keeps its live position
+        # only in RAM (its flash is cheap: it's written only for settings and parking), so after a
+        # reset the hub puts this back. In memory from every STATUS; saved in state.json when the
+        # plotter stops, so it outlives a hub restart too.
+        self.last_pen = None
         self.state_file = self.data / "state.json"
         try:
             self.state = json.loads(self.state_file.read_text())
@@ -89,11 +94,36 @@ class Hub:
             elif self._last_accepted is not None and acc < self._last_accepted:
                 await self.rebooted()           # older firmware without a boot number: counters went to 0
             self._last_accepted = acc
+            self.remember_pen(st)
             if not self.pen_ok and st.get("parked"):
                 self.pen_ok = True              # it sat in its cradle: the saved position is right
                 await self.log("the pen is in its cradle, so its position is known")
         self.spooler.on_status(link.status)
         await self.broadcast(self.status_msg())
+
+    def remember_pen(self, st):
+        """Keep the plotter's position while it can be trusted (not after a restart until it's checked,
+        and not while parked: the plotter keeps that itself)."""
+        pen = st.get("pen")
+        if not pen or not self.pen_ok or st.get("parked") or st.get("boot") != self.state.get("last_boot"):
+            return
+        self.last_pen = pen
+        if st.get("state") == "idle" and not st.get("queue") and self.state.get("last_pen") != pen:
+            self.state["last_pen"] = pen
+            self.state_file.write_text(json.dumps(self.state))
+
+    async def restore_pen(self, pen):
+        """After a reset: tell the plotter where the pen last was. It stays in doubt until checked."""
+        for _ in range(20):                        # the command connection may still be coming up
+            try:
+                r = await self.link.command(f"PEN {pen[0]:g} {pen[1]:g}")
+                if r.startswith("ok"):
+                    await self.log(f"put back the last pen position the hub saw, {pen[0]:g}, {pen[1]:g}: check it before plotting")
+                    return
+            except NotConnected:
+                pass
+            await asyncio.sleep(1)
+        await self.log("couldn't put back the last pen position: set it by hand")
 
     async def seen_boot(self, n, started=None):
         last = self.state.get("last_boot")
@@ -145,10 +175,10 @@ class Hub:
         await self.broadcast(self.status_msg())
 
     async def rebooted(self, why=None):
-        """The plotter restarted (power cut, reset...). It restores the pen position it last saved to
-        flash (when parked, homed or set up, not after every move), which is wrong if it has moved
-        since or the gondola dropped, so ask for a check - unless the hub
-        restarted it on purpose (firmware update), when the motors held the pen still."""
+        """The plotter restarted (power cut, reset...). Its flash only has the position from when it was
+        last parked, homed or set up, so the hub puts back the last position it saw. That's still wrong
+        if the gondola dropped or the pen was moving, so ask for a check - unless the hub restarted it
+        on purpose (firmware update; the plotter saves first), or it was parked."""
         if self.expect_reboot or self.updater.busy():
             await self.log("the plotter restarted for its firmware update")
             return
@@ -159,6 +189,9 @@ class Hub:
             return
         self.pen_ok = False
         self.pen_lost = "restart"
+        pen = self.last_pen or self.state.get("last_pen")
+        if pen:
+            asyncio.create_task(self.restore_pen(pen))
         log.warning("the plotter restarted: pen position needs checking")
         await self.broadcast({"type": "log", "t": time.time(),
                               "text": "The plotter restarted. Check the pen position before plotting."})
