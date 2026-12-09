@@ -39,6 +39,8 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 | The geometry maths explained (belts ↔ x, y, tension) | [`docs/geometry.md`](docs/geometry.md); its figures come from `docs/figures.py` (rerun it if the maths or default geometry changes) |
 | HTTP endpoints | `hub/app.py` (all of them; see `/docs` on a running hub) |
 | The UI | `web/src/lib/*.svelte`, one file per tab or panel |
+| Making or editing a job (the steps: Picture, Size and position, Drawing, Print) | `web/src/lib/NewJob.svelte`; the Print step is `PrintPanel.svelte`, shared with the job list |
+| Autosaves (the editor's unsaved work) | `hub/autosave.py` (kept on the hub, a week at most), `web/src/lib/autosave.js` |
 | Calibration maths | `hub/calibration.py` (in the app), `tools/calibrate.py` and `tools/calsession.py` (command line) |
 
 ## How a drawing happens
@@ -86,6 +88,7 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 
 - Svelte 5 runes (`$state`, `$derived`, `$effect`). Live state comes over a WebSocket into `live.svelte.js`; use `act()` from there to call the API with toasts on success and failure.
 - The board view (`Board.svelte`) draws from path data on a `<canvas>`. Previews, zoom and scrubbing are all client-side.
+- The job editor autosaves to the hub about a second after each change, under `new-<random>` for a job never saved or the job's id for changes to a saved one. Saving deletes the autosave; so does the hub, after a week or once the job has been saved since. A tab remembers its open editor in `sessionStorage`, so a refresh reopens it. Anything new you add to the editor's state belongs in `workState()` and `workSig` in `NewJob.svelte`, or it won't be autosaved or counted as a change.
 
 ## Testing
 

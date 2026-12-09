@@ -18,6 +18,7 @@ export const live = $state({
   media: {}, // paper types: {key: {label, bleed, dry, glossy?, rough?}}
   penTypes: {}, // kinds of pen: {key: {label, width, bleed}}
   jobsRev: 0, // bumped whenever the job list changes
+  autosavesRev: 0, // bumped whenever an autosave (the editor's unsaved work) appears or goes
   log: [],
   toast: null,
 });
@@ -146,6 +147,7 @@ function connectWs() {
     const m = JSON.parse(e.data);
     if (m.type === "status") applyStatus(m);
     else if (m.type === "jobs") live.jobsRev++;
+    else if (m.type === "autosaves") live.autosavesRev++;
     else if (m.type === "settings") live.settings = m.settings;
     else if (m.type === "log") live.log = [...live.log.slice(-99), m];
     else if (m.type === "firmware" && live.firmware) live.firmware.update = m;
@@ -203,4 +205,26 @@ export function fmtTime(sec) {
     m = Math.floor((sec % 3600) / 60),
     s = sec % 60;
   return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+
+// Which pen has to be in the plotter to start (or resume) a multi-pen job at a line: a sentence to
+// add to a confirmation, or "".
+export async function penNote(j, line) {
+  if (!(j.pens?.length > 1)) return "";
+  const pv = await api.get(`/api/jobs/${j.id}/preview`).catch(() => null);
+  if (!pv?.changes?.length) return "";
+  let n = pv.changes[0][1];
+  for (const [at, pen] of pv.changes) if (at < line) n = pen;
+  const pen = pv.pens[n] ?? {};
+  const kind = live.penTypes?.[pen.type]?.label;
+  const what = [pen.name, kind, pen.width ? `${pen.width} mm` : ""].filter(Boolean).join(", ");
+  return `\n\nPut in pen ${n + 1}${what ? ` (${what})` : ""} first. It will ask for the others as it goes (${pv.pens.length} pens).`;
+}
+
+// Resume a stopped job from a line (1-based for people), after asking. Returns the job, or nothing.
+export async function resumeJob(j, line = j.progress.lines_done + 1) {
+  line = Math.min(Math.max(1, Math.round(+line) || 1), j.stats.lines);
+  const note = await penNote(j, line - 1);
+  if (!confirm(`Resume “${j.name}” from line ${line} of ${j.stats.lines}?\n\nThe pen lifts, travels to that point and carries on. Is the pen position right?${note}`)) return;
+  return act(() => api.post(`/api/jobs/${j.id}/resume`, { from_line: line - 1 }), "Resumed");
 }

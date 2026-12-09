@@ -3,16 +3,30 @@
   // says what paper it's for (size, thickness) and where it sits on that paper; where the paper is
   // stuck on the board is settled when it's started (Queue). Speeds are global (Settings), unless a
   // pen sets its own.
-  import { untrack } from "svelte";
-  import { live, ui, act, setPreview, fmtTime } from "./live.svelte.js";
+  //
+  // It goes in steps, so each one shows only what it's about:
+  //   1. Picture: choose it (and cut out its subject)
+  //   2. Size and position: the paper, and where the drawing sits on it (the only step where it can be
+  //      dragged on the board)
+  //   3. Drawing: the pens and their styles
+  //   4. Print: the saved job, onto the board (PrintPanel)
+  // A footer stays at the bottom of the pane through all of them: what the hub is doing, Back/Next,
+  // Save and Cancel. A saved job opens on Print.
+  //
+  // Work is autosaved on the hub (autosave.js) a moment after every change, so a refresh loses nothing;
+  // a refresh in the same tab opens the editor again where it was.
+  import { untrack, tick } from "svelte";
+  import { live, ui, act, setPreview, fmtTime, toast } from "./live.svelte.js";
   import { api } from "./api.js";
   import { MODES } from "./geom.js";
+  import { Saver, newKey, getAutosave, rememberEditor, forgetEditor } from "./autosave.js";
   import DrawLayer from "./DrawLayer.svelte";
+  import PrintPanel from "./PrintPanel.svelte";
 
-  // At the top of the Jobs tab. Until a picture is loaded (or a job is being edited) it's just the
-  // drop area and the paper, and leaves the board alone; then it's the whole editor (onActive(true):
-  // the job list hides) until it's saved or cancelled.
-  let { onSaved, onCancel, onActive, onBlank, editJob = null } = $props();
+  // At the top of the Jobs tab. Until a picture is loaded (or a job is opened) it's just the drop
+  // area, and leaves the board alone; then it's the whole editor (onActive(true): the job list hides)
+  // until it's closed. editJob: a saved job to open (on startStep); resumeKey: unsaved work to carry on.
+  let { onClose, onPrinted, onOpen, onActive, onBlank, editJob = null, startStep = null, resumeKey = null } = $props();
 
   const DEFAULTS = {
     mode: "hatch", width: 150, height: 200, margin: 0, pen: 1.5, levels: 4, layers: 3, spacing: "",
@@ -67,6 +81,7 @@
     own.skip_picked ??= true;
     return own;
   }
+  let job = $state(untrack(() => editJob)); // the saved job this is (null until a new one is first saved)
   let image = $state(null); // {id, w, h, name}
   let name = $state("");
   let p = $state({ ...DEFAULTS });
@@ -74,10 +89,10 @@
   let busy = $state(false);
   let flipY = $state(false);
   let dragOver = $state(false);
-  const gcodeEdit = $derived(["gcode", "part"].includes(editJob?.source?.type)); // as it is: paper, placement and pens only
-  const active = $derived(!!image || !!editJob);
+  const gcodeEdit = $derived(["gcode", "part"].includes(job?.source?.type)); // as it is: paper, placement and pens only
+  const active = $derived(!!image || !!job);
   $effect(() => onActive?.(active));
-  // the paper chosen before anything is loaded; it goes on the board when the picture arrives
+  // the paper before anything is loaded (the default); it goes on the board when the picture arrives
   let draft = $state({ ...live.settings.paper, thickness: 0 });
   const P = $derived(active ? ui.paper : draft);
 
@@ -99,7 +114,8 @@
   });
   $effect(() => {
     if (!active) return;
-    ui.draggable = !drawOn; // while drawing on it, a drag on the board draws instead of moving it
+    // only while sizing and placing it (and not while drawing on it: then a drag draws)
+    ui.draggable = step === "size" && !drawOn;
     return () => (ui.draggable = false);
   });
 
@@ -121,12 +137,190 @@
       if (JSON.stringify(p.drawing ?? null) !== next) p.drawing = JSON.parse(next);
     });
   });
+  // ---- the steps
+  const STEP_LABEL = { image: "Picture", size: "Size and position", drawing: "Drawing", print: "Print" };
+  let step = $state("image");
+  const steps = $derived(gcodeEdit ? ["size", ...(gcodePens.length > 1 ? ["drawing"] : []), "print"] : ["image", "size", "drawing", "print"]);
+  const stepAt = $derived(steps.indexOf(step));
+  const prevStep = $derived(steps[stepAt - 1] ?? null);
+  const nextStep = $derived(steps[stepAt + 1] ?? null);
+  // Print needs the job saved as it is: going there saves it first
+  const canPrintStep = $derived(job && !dirty ? true : canSave);
+  const reachable = (s) => s === "image" || s === "size" ? !!(image || gcodeEdit) : s === "drawing" ? !!(image || gcodeEdit) : canPrintStep;
+  let stepBusy = $state(false);
+  async function goTo(s) {
+    if (s === step || stepBusy) return;
+    if (s === "print") {
+      if (!job || dirty) {
+        stepBusy = true;
+        const r = await save(false);
+        stepBusy = false;
+        if (!r) return;
+      }
+      drawOn = false;
+      solo = false;
+      step = "print";
+      return;
+    }
+    if (step === "print") await backFromPrint();
+    if (s !== "drawing") drawOn = false;
+    step = s;
+  }
+  // Print shows the saved job on the board (and may have moved its paper or changed its paper type):
+  // take that back into the editor
+  async function backFromPrint() {
+    const fresh = job && (await api.get(`/api/jobs/${job.id}`).catch(() => null));
+    if (fresh) job = fresh;
+    ui.jobId = null;
+    if (job) ui.paper = { ...ui.paper, ...job.paper };
+    if (!gcodeEdit) setPreview(gen?.preview ?? null, gen?.preview_id ?? "");
+    settle();
+  }
+
+  // ---- what's been changed since it was last saved, and autosaving it
+  // The work, as a string to compare: what follows from other settings (a fitted size, an aligned
+  // position, a cover crop) is left out, so it working itself out again isn't a change.
+  const workSig = $derived.by(() => {
+    if (!ready) return "";
+    const q = $state.snapshot(p);
+    if (q.size_mode !== "custom") delete q.width, delete q.height;
+    delete q.crop;
+    delete q.stretch;
+    const pp = ui.paper;
+    const custom = gcodeEdit || p.align_x === "custom" || p.align_y === "custom";
+    return JSON.stringify({ name, q: gcodeEdit ? null : q, image: image?.id ?? null, offset: custom ? ui.offset : null,
+      paper: pp ? [pp.preset, pp.w, pp.h, pp.thickness ?? 0, pp.media ?? ""] : null, pens: gcodeEdit ? $state.snapshot(gcodePens) : null });
+  });
+  let baseline = $state(null); // workSig as last saved (or opened)
+  const dirty = $derived(ready && (!job ? !!image : baseline !== null && workSig !== baseline));
+  // once what follows from loading has worked itself out (placing it), that's the saved state
+  async function settle() {
+    await tick();
+    await tick();
+    baseline = workSig;
+  }
+  let key = $state(null); // where it's autosaved: "new-…", or the job's id
+  let saver = null;
+  let written = $state(false); // there's an autosave on the hub for this work
+  let autosavedAt = $state(0);
+  let offer = $state(null); // a saved job opened with unsaved changes from before: {saved, state}
+  let restored = $state(0); // when the unsaved changes being shown were made (they were restored)
+  function useKey(k) {
+    key = k;
+    if (!saver) {
+      saver = new Saver(k);
+      saver.onSaved = (t) => ((autosavedAt = t), (written = true));
+    }
+    saver.key = k;
+  }
+  function workState() {
+    return { kind: gcodeEdit ? "gcode" : "image", name, step, cur, p: $state.snapshot(p), image: $state.snapshot(image),
+      offset: $state.snapshot(ui.offset), paper: $state.snapshot(ui.paper), gcodePens: $state.snapshot(gcodePens) };
+  }
+  $effect(() => {
+    void workSig;
+    if (!ready || offer || !saver || step === "print") return;
+    untrack(() => {
+      if (dirty) saver.schedule({ job_id: job?.id ?? null, name, image_id: image?.id ?? null, state: workState() });
+      else if (written) {
+        saver.discard(); // changed back to how it was saved: nothing to keep
+        written = false;
+        autosavedAt = 0;
+      }
+    });
+  });
+  // this tab remembers what's open, so a refresh opens it again
+  $effect(() => {
+    if (ready && active && key) rememberEditor({ key, job_id: job?.id ?? null, step });
+  });
+  const flush = () => saver?.flush(true);
+  function applyState(st) {
+    if (!st) return;
+    name = st.name ?? name;
+    if (st.kind === "gcode") {
+      if (st.gcodePens?.length) gcodePens = st.gcodePens;
+      setPreview(ui.preview, ui.previewKey, st.offset, st.paper);
+    } else {
+      p = { ...DEFAULTS, ...st.p };
+      image = st.image;
+      ui.jobId = null;
+      setPreview(null, "", st.offset, st.paper);
+    }
+    cur = st.cur ?? 0;
+    // Print is for the saved job: unsaved changes go back to the step before it
+    const s = st.step === "print" ? (steps.includes("drawing") ? "drawing" : "size") : st.step;
+    if (steps.includes(s)) step = s;
+  }
+  // carry on with the unsaved changes the job was opened with, or throw them away
+  async function takeOffer(keep) {
+    const o = offer;
+    offer = null;
+    if (keep) {
+      applyState(o.state);
+      restored = o.saved;
+      written = true;
+    } else {
+      await saver.discard();
+      written = false;
+    }
+  }
+  // back to the job as it was last saved
+  async function revert() {
+    if (!confirm(`Undo every change since “${job.name}” was last saved?`)) return;
+    await saver.discard();
+    written = false;
+    autosavedAt = 0;
+    restored = 0;
+    ready = false;
+    await loadJob(job);
+    ready = true;
+    settle();
+  }
+
   async function init() {
-    if (!editJob) {
+    if (resumeKey) {
+      // unsaved work: a new job, or changes to a saved one
+      const a = await getAutosave(resumeKey);
+      if (a?.job_id) job = await api.get(`/api/jobs/${a.job_id}`).catch(() => null);
+      if (!a || (a.job_id && !job)) {
+        toast("That unsaved work has gone", "error");
+        forgetEditor();
+        return onClose?.(null);
+      }
+      useKey(resumeKey);
+      written = true;
+      if (job) await loadJob(job);
+      else {
+        p.inks = defaultInks();
+        settle(); // a new job: anything in it is unsaved
+      }
+      ready = true;
+      if (job) await settle(); // the saved job is the baseline; the restored work is the change
+      applyState(a.state);
+      restored = a.saved;
+      return;
+    }
+    if (!job) {
       p.inks = defaultInks();
+      useKey(newKey());
       ready = true;
       return;
     }
+    useKey(job.id);
+    await loadJob(job);
+    if (startStep && steps.includes(startStep)) step = startStep;
+    else step = steps[0];
+    ready = true;
+    settle();
+    const a = await getAutosave(job.id);
+    if (a) {
+      offer = a;
+      written = true;
+      if (step === "print") step = steps.includes("drawing") ? "drawing" : "size";
+    }
+  }
+  // the editor set up from a saved job
+  async function loadJob(editJob) {
     ui.jobId = null;
     name = editJob.name;
     if (gcodeEdit) {
@@ -161,7 +355,6 @@
       }
       setPreview(null, "", offset, editJob.paper);
     }
-    ready = true;
   }
   const imageSize = (url) =>
     new Promise((res) => {
@@ -212,7 +405,7 @@
     pdfBusy = false;
     if (!r) return;
     pdf = null;
-    const fresh = !image && !editJob; // a new job: set it up for the page; an existing one keeps its pens and paper
+    const fresh = !image && !job; // a new job: set it up for the page; an existing one keeps its pens and paper
     const base = (doc.name || "document").replace(/\.(pdf|svgz?)$/i, "");
     const title = doc.pages.length > 1 ? `${base} (page ${page.n})` : base;
     const info = { ...r, name: title, source: { kind: "pdf", page: page.n, pages: doc.pages.length, name: doc.name, kept: true } };
@@ -243,8 +436,9 @@
     fd.append("flip_y", flipY ? "true" : "false");
     let job = await act(() => api.form("/api/jobs/upload", fd), "G-code added as a draft");
     if (job) {
+      await saver?.discard();
       job = (await act(() => api.patch(`/api/jobs/${job.id}`, { paper: { ...P } }))) || job;
-      onSaved?.(job);
+      onOpen?.(job, "size"); // on to its paper and position
     }
   }
   function pick(files) {
@@ -255,7 +449,7 @@
     else uploadImage(f);
   }
   function onPaste(e) {
-    if (e.target.closest?.("input, textarea") || gcodeEdit) return;
+    if (e.target.closest?.("input, textarea") || gcodeEdit || (active && step !== "image")) return;
     const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
     if (item) {
       e.preventDefault();
@@ -271,9 +465,16 @@
     if (active) ui.paper = next;
     else draft = next;
   }
-  function cancel() {
+  // Cancel throws away what hasn't been saved (after asking); with nothing unsaved it just closes
+  async function cancel() {
+    if (dirty && !confirm(job ? `Throw away your changes to “${job.name}”?\n\nIt goes back to how it was last saved.` : "Throw away this new job?\n\nNothing of it is kept.")) return;
+    if (dirty || written) await saver?.discard();
+    close();
+  }
+  function close() {
+    forgetEditor();
     setPreview(null);
-    onCancel?.();
+    onClose?.(job);
   }
 
   // ---- size and placement: worked out from the size mode, alignment and margin whenever any of them
@@ -648,8 +849,9 @@
   let timer;
   $effect(() => {
     const radial = p.inks?.some((i) => i.mode === "radial");
-    const key = JSON.stringify(p) + (radial ? JSON.stringify(ui.offset) + JSON.stringify(ui.paper) : "");
-    if (!image || !ready) return;
+    // (the paper type changes how ink spreads, so it changes the drawing)
+    const key = JSON.stringify(p) + (ui.paper?.media ?? "") + (radial ? JSON.stringify(ui.offset) + JSON.stringify(ui.paper) : "");
+    if (!image || !ready || step === "print") return;
     void key;
     clearTimeout(timer);
     timer = setTimeout(generate, 450);
@@ -682,29 +884,84 @@
     return [];
   });
 
-  async function save() {
+  // Save it as a job (a new one, or over the job it is), and stay in the editor
+  async function save(say = true) {
+    if (!canSave) return null;
     const body = { name: name || "image", offset: ui.offset, paper: ui.paper, ...(gcodeEdit ? { pens: gcodePens } : {}) };
-    let job;
+    let r;
     if (gcodeEdit) {
-      job = await act(() => api.patch(`/api/jobs/${editJob.id}`, body), "Saved");
-    } else if (editJob) {
-      job = await act(() => api.put(`/api/jobs/${editJob.id}/program`, { ...body, preview_id: gen.preview_id }), "Job updated");
+      r = await act(() => api.patch(`/api/jobs/${job.id}`, body), say ? "Saved" : "");
+    } else if (job) {
+      r = await act(() => api.put(`/api/jobs/${job.id}/program`, { ...body, preview_id: gen.preview_id }), say ? "Saved" : "");
     } else {
-      job = await act(() => api.post("/api/jobs", { ...body, preview_id: gen.preview_id }), "Saved: press Print… when the paper's ready");
+      r = await act(() => api.post("/api/jobs", { ...body, preview_id: gen.preview_id }), say ? "Saved as a draft" : "");
     }
-    if (job) onSaved?.(job);
+    if (!r) return null;
+    const old = key;
+    job = r;
+    useKey(r.id);
+    await saver.discard(old); // saved: the autosave has done its job
+    written = false;
+    autosavedAt = 0;
+    restored = 0;
+    baseline = workSig;
+    return r;
   }
-  const canSave = $derived(gcodeEdit ? !!ui.preview : !!gen && !busy);
+  const canSave = $derived(gcodeEdit ? !!ui.preview : !!gen && !busy && !cutting);
+  let printAction = $state(null); // Print's one big button (PrintPanel), shown in the footer
+  async function runPrint() {
+    const a = printAction;
+    if (a?.run && !a.disabled) await a.run();
+  }
+  function started() {
+    forgetEditor();
+    onPrinted?.(job);
+  }
+  const ago = (t) => {
+    const s = Math.max(0, Date.now() / 1000 - t);
+    return s < 90 ? "a moment ago" : s < 3600 ? `${Math.round(s / 60)} minutes ago` : s < 86400 * 1.5 ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / 86400)} days ago`;
+  };
+  const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 </script>
 
-<svelte:window onpaste={onPaste} />
+<svelte:window onpaste={onPaste} onbeforeunload={flush} />
+<svelte:document onvisibilitychange={() => document.hidden && flush()} />
 
-{#if editJob}
-  <p class="editing">Editing <strong>{editJob.name}</strong> ({editJob.state}). Saving replaces its drawing.
-    {#if ["stopped", "interrupted"].includes(editJob.state)}Its resume point will be discarded.{/if}</p>
+<div class="newjob" class:open={active}>
+
+{#if active}
+  <header class="wiz">
+    <input class="name" bind:value={name} placeholder="Job name" aria-label="Job name" />
+    <ol class="steps" aria-label="Steps">
+      {#each steps as s, i (s)}
+        <li>
+          <button class:on={s === step} class:past={i < stepAt} aria-current={s === step ? "step" : undefined}
+            disabled={stepBusy || (s !== step && !reachable(s))} onclick={() => goTo(s)}>
+            <span class="n">{i < stepAt ? "✓" : i + 1}</span><span class="lbl">{gcodeEdit && s === "drawing" ? "Pens" : STEP_LABEL[s]}</span>
+          </button>
+        </li>
+      {/each}
+    </ol>
+  </header>
+  {#if offer}
+    <div class="offer" role="alert">
+      <p class="small">You changed this job {ago(offer.saved)} and didn't save it. Carry on with those changes?</p>
+      <div class="row">
+        <button class="primary" onclick={() => takeOffer(true)}>Carry on with them</button>
+        <button onclick={() => takeOffer(false)}>Discard them</button>
+      </div>
+    </div>
+  {:else if restored && job}
+    <p class="note small">These are your unsaved changes from {ago(restored)}.</p>
+  {/if}
+  {#if job && !["draft", "printing", "paused"].includes(job.state) && step !== "print"}
+    <p class="editing">This job has been printed ({job.state}). Saving changes turns it back into a draft.
+      {#if ["stopped", "interrupted", "failed"].includes(job.state)}Its resume point will be discarded.{/if}</p>
+  {/if}
 {/if}
 
-{#if !gcodeEdit}
+<!-- 1. Picture -->
+{#if !gcodeEdit && (!active || step === "image")}
   <section
     class="drop"
     class:over={dragOver}
@@ -714,14 +971,14 @@
     ondrop={(e) => (e.preventDefault(), (dragOver = false), pick(e.dataTransfer.files))}
   >
     {#if image}
-      <img src="/api/images/{image.id}" alt="" style="transform: rotate({p.rotate || 0}deg)" />
+      <img class="big" src="/api/images/{image.id}" alt="" style="transform: rotate({p.rotate || 0}deg)" />
       <div class="grow">
-        <input class="name" bind:value={name} placeholder="Job name" />
-        <div class="muted small">
-          {#if image.source?.kind === "pdf"}page {image.source.page} of {image.source.pages}{image.source.name ? ` of ${image.source.name}` : ""}
+        <div class="small">
+          {#if image.source?.kind === "pdf"}Page {image.source.page} of {image.source.pages}{image.source.name ? ` of ${image.source.name}` : ""}
             {#if image.source.pages > 1 && image.source.kept}<button class="link" disabled={pdfBusy} onclick={changePage}>another page…</button>{/if}
-          {:else}{image.w} × {image.h} px{/if}{editJob ? " · drop another file to replace it" : ""}
+          {:else}{image.w} × {image.h} px{/if}
         </div>
+        <div class="muted small">Drop another file here to use that instead.</div>
       </div>
     {:else}
       <div class="grow">
@@ -729,9 +986,8 @@
         <div class="muted small">{pdfBusy ? "Reading the document…" : "or paste an image (Ctrl+V), or choose a file:"}</div>
       </div>
     {/if}
-    {#if image && !editJob}<button onclick={cancel}>Cancel</button>{/if}
-    {#if !image && !editJob}<button title="draw lines, shapes and text on an empty page" onclick={() => onBlank?.($state.snapshot(draft))}>Blank page</button>{/if}
-    <label class="btn">Choose…<input type="file" accept={editJob ? "image/*,.svg,.pdf,application/pdf" : "image/*,.svg,.pdf,application/pdf,.gcode,.nc,.ngc,.txt,.tap,.gc"} hidden onchange={(e) => pick(e.target.files)} /></label>
+    {#if !image && !job}<button title="draw lines, shapes and text on an empty page" onclick={() => onBlank?.($state.snapshot(draft))}>Blank page</button>{/if}
+    <label class="btn">{image ? "Another…" : "Choose…"}<input type="file" accept={job || image ? "image/*,.svg,.pdf,application/pdf" : "image/*,.svg,.pdf,application/pdf,.gcode,.nc,.ngc,.txt,.tap,.gc"} hidden onchange={(e) => pick(e.target.files)} /></label>
   </section>
   {#if pdf}
     <section class="pages">
@@ -746,13 +1002,22 @@
       </div>
     </section>
   {/if}
-  {#if !editJob}<label class="small muted"><input type="checkbox" bind:checked={flipY} /> G-code files: Y axis points up (flip them)</label>{/if}
-{:else}
-  <div class="row"><input class="name grow" bind:value={name} placeholder="Job name" /></div>
+  {#if !active}<label class="small muted"><input type="checkbox" bind:checked={flipY} /> G-code files: Y axis points up (flip them)</label>{/if}
+  {#if image}
+    <section>
+      <label class="check" title="find what the photo is of and leave everything else out (the background becomes blank paper)">
+        <input type="checkbox" bind:checked={p.cutout} disabled={cutting} />
+        <span><strong>Cut out the subject</strong><br /><span class="muted small">Leave the background out: only what the photo
+          is of is drawn, on blank paper. The first time, the hub downloads the 176 MB model it uses.</span></span>
+      </label>
+    </section>
+  {/if}
 {/if}
 
-{#if P && (image || gcodeEdit || !editJob)}
+<!-- 2. Size and position -->
+{#if active && step === "size"}
   <section>
+    <h3>Paper</h3>
     <div class="grid2">
       <label for="pp">Paper</label>
       <select id="pp" value={P.preset} onchange={(e) => preset(e.target.value)}>
@@ -760,16 +1025,14 @@
       </select>
       {#if P.preset === "Custom"}
         <label for="pw">Width × height</label>
-        <div class="row"><input id="pw" type="number" bind:value={P.w} /><input type="number" bind:value={P.h} /></div>
+        <div class="row"><input id="pw" type="number" bind:value={P.w} /><input type="number" aria-label="paper height" bind:value={P.h} /></div>
         <label for="pt" title="how far the drawing surface stands off the board: 0 for paper, the depth for a box canvas">Thickness (mm)</label>
         <input id="pt" type="number" step="1" min="0" value={P.thickness ?? 0}
           oninput={(e) => (P.thickness = Math.max(0, +e.target.value || 0))} />
       {/if}
     </div>
   </section>
-{/if}
 
-{#if image || gcodeEdit}
   <section>
     <h3>{gcodeEdit ? "Position" : "Size and position"}</h3>
     <div class="grid2">
@@ -784,7 +1047,7 @@
           <label for="w">Width × height (mm)</label>
           <div class="row">
             <input id="w" type="number" step="1" min="1" value={p.width} onchange={(e) => setSize("w", e.target.value)} />
-            <input type="number" step="1" min="1" value={p.height} onchange={(e) => setSize("h", e.target.value)} />
+            <input type="number" step="1" min="1" aria-label="height (mm)" value={p.height} onchange={(e) => setSize("h", e.target.value)} />
             <label class="small" title="keep the picture's shape"><input type="checkbox" bind:checked={p.lock} /> keep shape</label>
           </div>
         {/if}
@@ -807,7 +1070,7 @@
         <label for="ox">x, y on the paper (mm)</label>
         <div class="row">
           <input id="ox" type="number" step="0.5" disabled={p.align_x !== "custom"} bind:value={ui.offset.x} />
-          <input type="number" step="0.5" disabled={p.align_y !== "custom"} bind:value={ui.offset.y} />
+          <input type="number" step="0.5" aria-label="y on the paper (mm)" disabled={p.align_y !== "custom"} bind:value={ui.offset.y} />
         </div>
       {/if}
       {#if p.size_mode !== "original" && p.size_mode !== "custom" || p.align_x !== "custom" && p.align_x !== "centre" || p.align_y !== "custom" && p.align_y !== "centre"}
@@ -829,320 +1092,341 @@
   </section>
 {/if}
 
-{#if image}
-  <section>
-    <h3>Picture</h3>
-    <div class="row wrap">
-      <label class="small"><input type="checkbox" bind:checked={p.contrast} /> Boost contrast</label>
-      <label class="small"><input type="checkbox" bind:checked={p.invert} /> Invert</label>
-      <label class="small" title="find what the photo is of and leave everything else out (the background becomes blank paper)">
-        <input type="checkbox" bind:checked={p.cutout} disabled={cutting} /> Cut out the subject</label>
-      {#if colourPens}
-        <label class="small" title="pens that draw a colour of the picture: find those colours by the pens' own colours"><input type="checkbox" bind:checked={p.match_pens} /> Match colours to the pens' colours</label>
-      {/if}
-    </div>
-  </section>
+<!-- 3. Drawing -->
+{#if active && step === "drawing"}
+  {#if image}
+    <section>
+      <h3>Picture</h3>
+      <div class="row wrap">
+        <label class="small"><input type="checkbox" bind:checked={p.contrast} /> Boost contrast</label>
+        <label class="small"><input type="checkbox" bind:checked={p.invert} /> Invert</label>
+        {#if colourPens}
+          <label class="small" title="pens that draw a colour of the picture: find those colours by the pens' own colours"><input type="checkbox" bind:checked={p.match_pens} /> Match colours to the pens' colours</label>
+        {/if}
+      </div>
+    </section>
 
-  <section class="pens-ed">
-    <h3>Pens</h3>
-    <div class="tabs" role="tablist" aria-label="Pens, in drawing order">
-      {#each p.inks as k, i (k)}
-        <button role="tab" aria-selected={i === cur} class:on={i === cur} class:dropat={dragOverAt === i && dragFrom !== i} onclick={() => (cur = i)}
-          draggable="true" ondragstart={(e) => ((dragFrom = i), (e.dataTransfer.effectAllowed = "move"), e.dataTransfer.setData("text/plain", String(i)))}
-          ondragover={(e) => (e.preventDefault(), (dragOverAt = i))} ondragleave={() => dragOverAt === i && (dragOverAt = null)}
-          ondrop={(e) => tabDrop(e, i)} ondragend={() => (dragFrom = dragOverAt = null)}
-          title={`${inkTitle(k, i)}: drawn ${i === 0 ? "first" : i === p.inks.length - 1 ? "last" : `${i + 1}${["st", "nd", "rd"][i] ?? "th"}`}`}>
-          <span class="sw" style="background:{inkColourOf(k)}"></span>{inkTitle(k, i)}
-        </button>
-      {/each}
-      <button class="add" title="add a pen" aria-label="add a pen" onclick={addInk}>+</button>
-    </div>
-    {#if ink}
-      {@const st = inkStats[cur]}
-      <div class="panel" role="tabpanel">
-        <div class="row">
-          <input type="color" title="pen colour" value={inkColourOf(ink)} oninput={(e) => (ink.color = e.target.value)} />
-          <input class="grow" placeholder={`${inkTitle(ink, cur)}: name it (e.g. red marker)`} bind:value={ink.name} />
-          <button class="order" title="draw this pen earlier (or drag its tab)" disabled={cur === 0} onclick={() => moveInk(-1)}>← earlier</button>
-          <button class="order" title="draw this pen later (or drag its tab)" disabled={cur === p.inks.length - 1} onclick={() => moveInk(1)}>later →</button>
-          <button class="icon" title="remove this pen" disabled={p.inks.length < 2} onclick={removeInk}>✕</button>
-        </div>
-
-        <div class="grid2">
-          <label for="src">Draws</label>
-          <select id="src" value={typeof ink.source === "number" ? "colour" : ink.source} onchange={(e) => setSource(e.target.value)}>
-            <option value="all">the whole picture</option>
-            <option value="colour">a colour of the picture</option>
-            <option value="pick">colours I pick</option>
-            {#if image?.vector}<option value="vector">the {docKind}'s own lines</option>{/if}
-          </select>
-        </div>
-        {#if ink.source === "all" && hasPicks}
-          <label class="small"><input type="checkbox" bind:checked={ink.skip_picked} /> Leave out colours other pens pick</label>
-        {:else if typeof ink.source === "number"}
-          <p class="muted small"><span class="sw" style="background:{palette[ink.source] ?? '#ccc'}"></span>the picture is split
-            into {colourPens} colour{colourPens === 1 ? "" : "s"}, one for each pen set to this; this pen gets colour
-            {ink.source + 1}{#if ink.color}<button class="link" title="use the picture's colour for the pen" onclick={() => (ink.color = null)}>↺ picture's colour</button>{/if}</p>
-        {:else if ink.source === "vector"}
-          <p class="muted small">Exactly the lines in the {docKind} ({image.vector}), where the picture is: text comes out as outlined
-            letters. For single-line text, use a pen on the whole picture in Handwriting style instead.</p>
-          {#if image.line_colours?.length > 1}
-            <div class="palette" aria-label="the {docKind}'s line colours">
-              {#each image.line_colours as c}
-                <button class="swatch" class:on={ink.picks.includes(c)} style="background:{c}" title="only lines in {c}" aria-label="only lines in {c}"
-                  onclick={() => togglePick(c)}></button>
-              {/each}
-              <span class="muted small">{ink.picks.length ? "only these colours" : "all colours (pick some to draw only those)"}</span>
-            </div>
-          {/if}
-          <div class="grid2">
-            <label for="inf" title="fill the {docKind}'s filled shapes (in these colours) as well as drawing round them, like a 3D printer's infill">Infill</label>
-            <div class="row">
-              <select id="inf" value={ink.infill?.pattern ?? "none"}
-                onchange={(e) => (ink.infill = e.target.value === "none" ? null : { pct: 100, ...(ink.infill ?? {}), pattern: e.target.value })}>
-                <option value="none">none: outlines only</option>
-                <option value="lines">lines, back and forth</option>
-                <option value="grid">grid (crossed)</option>
-                <option value="concentric">following the shape</option>
-                <option value="waves">waves</option>
-                <option value="zigzag">zigzag</option>
-                <option value="dots">dots</option>
-              </select>
-              {#if ink.infill}
-                <input type="number" min="5" max="100" step="5" aria-label="infill density (%)" title="100%: solid, rows touching; 50%: rows twice as far apart"
-                  value={ink.infill.pct ?? 100} oninput={(e) => (ink.infill = { ...ink.infill, pct: Math.max(5, Math.min(100, +e.target.value || 100)) })} />
-                <span class="muted small">%</span>
-              {/if}
-            </div>
+    <section class="pens-ed">
+      <h3>Pens</h3>
+      <div class="tabs" role="tablist" aria-label="Pens, in drawing order">
+        {#each p.inks as k, i (k)}
+          <button role="tab" aria-selected={i === cur} class:on={i === cur} class:dropat={dragOverAt === i && dragFrom !== i} onclick={() => (cur = i)}
+            draggable="true" ondragstart={(e) => ((dragFrom = i), (e.dataTransfer.effectAllowed = "move"), e.dataTransfer.setData("text/plain", String(i)))}
+            ondragover={(e) => (e.preventDefault(), (dragOverAt = i))} ondragleave={() => dragOverAt === i && (dragOverAt = null)}
+            ondrop={(e) => tabDrop(e, i)} ondragend={() => (dragFrom = dragOverAt = null)}
+            title={`${inkTitle(k, i)}: drawn ${i === 0 ? "first" : i === p.inks.length - 1 ? "last" : `${i + 1}${["st", "nd", "rd"][i] ?? "th"}`}`}>
+            <span class="sw" style="background:{inkColourOf(k)}"></span>{inkTitle(k, i)}
+          </button>
+        {/each}
+        <button class="add" title="add a pen" aria-label="add a pen" onclick={addInk}>+</button>
+      </div>
+      {#if ink}
+        {@const st = inkStats[cur]}
+        <div class="panel" role="tabpanel">
+          <div class="row">
+            <input type="color" title="pen colour" value={inkColourOf(ink)} oninput={(e) => (ink.color = e.target.value)} />
+            <input class="grow" placeholder={`${inkTitle(ink, cur)}: name it (e.g. red marker)`} bind:value={ink.name} />
+            <button class="order" title="draw this pen earlier (or drag its tab)" disabled={cur === 0} onclick={() => moveInk(-1)}>← earlier</button>
+            <button class="order" title="draw this pen later (or drag its tab)" disabled={cur === p.inks.length - 1} onclick={() => moveInk(1)}>later →</button>
+            <button class="icon" title="remove this pen" disabled={p.inks.length < 2} onclick={removeInk}>✕</button>
           </div>
-          {#if ink.infill}<p class="muted small">Filled shapes are filled in inside the outline, finely, a shape at a time
-            ({ink.infill.pct ?? 100}% of solid{ink.infill.pattern === "grid" ? ": half the rows each way" : ""}).
-            {(ink.infill.pct ?? 100) >= 100 ? "Solid: anything the pattern leaves bare (a narrow tip, a corner) gets a line through it too, even if that spills a hair over the edge." : "Lighter than solid: just the pattern, inside the outline."}</p>{/if}
-        {:else if ink.source === "pick"}
-          <div class="pick">
-            <div class="chosen">
-              {#each ink.picks as h (h)}
-                <button class="chip" title="remove {h}" onclick={() => togglePick(h)}><span class="sw" style="background:{h}"></span>{h} ✕</button>
-                {#if pdfFills.length && !pdfFills.includes(h)}
-                  {@const n = nearestFill(h)}
-                  <button class="link small" title="{h} isn't one of the {docKind}'s colours: swap it for the nearest that is" onclick={() => swapPick(h, n)}>
-                    → <span class="sw" style="background:{n}"></span>{n}</button>
-                {/if}
-              {:else}
-                <span class="muted small">Nothing picked yet: click the picture, or a colour below.</span>
-              {/each}
-            </div>
-            {#if pdfFills.length}
-              <div class="palette" aria-label="the {docKind}'s colours">
-                {#each pdfFills as c}
-                  <button class="swatch" class:on={ink.picks.includes(c)} style="background:{c}" title="{c}: exactly the areas filled with it"
-                    aria-label="pick {c}" onclick={() => togglePick(c)}></button>
+
+          <div class="grid2">
+            <label for="src">Draws</label>
+            <select id="src" value={typeof ink.source === "number" ? "colour" : ink.source} onchange={(e) => setSource(e.target.value)}>
+              <option value="all">the whole picture</option>
+              <option value="colour">a colour of the picture</option>
+              <option value="pick">colours I pick</option>
+              {#if image?.vector}<option value="vector">the {docKind}'s own lines</option>{/if}
+            </select>
+          </div>
+          {#if ink.source === "all" && hasPicks}
+            <label class="small"><input type="checkbox" bind:checked={ink.skip_picked} /> Leave out colours other pens pick</label>
+          {:else if typeof ink.source === "number"}
+            <p class="muted small"><span class="sw" style="background:{palette[ink.source] ?? '#ccc'}"></span>the picture is split
+              into {colourPens} colour{colourPens === 1 ? "" : "s"}, one for each pen set to this; this pen gets colour
+              {ink.source + 1}{#if ink.color}<button class="link" title="use the picture's colour for the pen" onclick={() => (ink.color = null)}>↺ picture's colour</button>{/if}</p>
+          {:else if ink.source === "vector"}
+            <p class="muted small">Exactly the lines in the {docKind} ({image.vector}), where the picture is: text comes out as outlined
+              letters. For single-line text, use a pen on the whole picture in Handwriting style instead.</p>
+            {#if image.line_colours?.length > 1}
+              <div class="palette" aria-label="the {docKind}'s line colours">
+                {#each image.line_colours as c}
+                  <button class="swatch" class:on={ink.picks.includes(c)} style="background:{c}" title="only lines in {c}" aria-label="only lines in {c}"
+                    onclick={() => togglePick(c)}></button>
                 {/each}
-                <span class="muted small">the {docKind}'s own colours: each takes exactly the areas filled with it</span>
-              </div>
-            {:else if image.colours?.length}
-              <div class="palette" aria-label="the picture's main colours">
-                {#each image.colours as c}
-                  <button class="swatch" class:on={ink.picks.includes(c.color)} style="background:{c.color}"
-                    title="{c.color} · {Math.round(c.share * 100)}% of the ink" aria-label="pick {c.color}" onclick={() => togglePick(c.color)}></button>
-                {/each}
+                <span class="muted small">{ink.picks.length ? "only these colours" : "all colours (pick some to draw only those)"}</span>
               </div>
             {/if}
-            <div class="samplebox">
-              <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-              <img class="sample" bind:this={sampleImg} src="/api/images/{image.id}" alt="Colours to pick from" draggable="false"
-                onpointerdown={sampleDown} onpointermove={sampleMove} onpointerup={sampleUp}
-                onpointercancel={() => ((picking = false), (loupe = null))} onpointerleave={(e) => e.pointerType === "mouse" && (loupe = null)} />
-              {#if loupe}
-                <div class="loupe" style="left:{loupe.left}px;top:{loupe.top}px" aria-hidden="true">
-                  <canvas bind:this={loupeCanvas} style="width:{LOUPE_N * LOUPE_K}px;height:{LOUPE_N * LOUPE_K}px"></canvas>
-                  <div class="hex"><span class="sw" style="background:{loupe.hex}"></span>{loupe.hex}</div>
+            <div class="grid2">
+              <label for="inf" title="fill the {docKind}'s filled shapes (in these colours) as well as drawing round them, like a 3D printer's infill">Infill</label>
+              <div class="row">
+                <select id="inf" value={ink.infill?.pattern ?? "none"}
+                  onchange={(e) => (ink.infill = e.target.value === "none" ? null : { pct: 100, ...(ink.infill ?? {}), pattern: e.target.value })}>
+                  <option value="none">none: outlines only</option>
+                  <option value="lines">lines, back and forth</option>
+                  <option value="grid">grid (crossed)</option>
+                  <option value="concentric">following the shape</option>
+                  <option value="waves">waves</option>
+                  <option value="zigzag">zigzag</option>
+                  <option value="dots">dots</option>
+                </select>
+                {#if ink.infill}
+                  <input type="number" min="5" max="100" step="5" aria-label="infill density (%)" title="100%: solid, rows touching; 50%: rows twice as far apart"
+                    value={ink.infill.pct ?? 100} oninput={(e) => (ink.infill = { ...ink.infill, pct: Math.max(5, Math.min(100, +e.target.value || 100)) })} />
+                  <span class="muted small">%</span>
+                {/if}
+              </div>
+            </div>
+            {#if ink.infill}<p class="muted small">Filled shapes are filled in inside the outline, finely, a shape at a time
+              ({ink.infill.pct ?? 100}% of solid{ink.infill.pattern === "grid" ? ": half the rows each way" : ""}).
+              {(ink.infill.pct ?? 100) >= 100 ? "Solid: anything the pattern leaves bare (a narrow tip, a corner) gets a line through it too, even if that spills a hair over the edge." : "Lighter than solid: just the pattern, inside the outline."}</p>{/if}
+          {:else if ink.source === "pick"}
+            <div class="pick">
+              <div class="chosen">
+                {#each ink.picks as h (h)}
+                  <button class="chip" title="remove {h}" onclick={() => togglePick(h)}><span class="sw" style="background:{h}"></span>{h} ✕</button>
+                  {#if pdfFills.length && !pdfFills.includes(h)}
+                    {@const n = nearestFill(h)}
+                    <button class="link small" title="{h} isn't one of the {docKind}'s colours: swap it for the nearest that is" onclick={() => swapPick(h, n)}>
+                      → <span class="sw" style="background:{n}"></span>{n}</button>
+                  {/if}
+                {:else}
+                  <span class="muted small">Nothing picked yet: click the picture, or a colour below.</span>
+                {/each}
+              </div>
+              {#if pdfFills.length}
+                <div class="palette" aria-label="the {docKind}'s colours">
+                  {#each pdfFills as c}
+                    <button class="swatch" class:on={ink.picks.includes(c)} style="background:{c}" title="{c}: exactly the areas filled with it"
+                      aria-label="pick {c}" onclick={() => togglePick(c)}></button>
+                  {/each}
+                  <span class="muted small">the {docKind}'s own colours: each takes exactly the areas filled with it</span>
+                </div>
+              {:else if image.colours?.length}
+                <div class="palette" aria-label="the picture's main colours">
+                  {#each image.colours as c}
+                    <button class="swatch" class:on={ink.picks.includes(c.color)} style="background:{c.color}"
+                      title="{c.color} · {Math.round(c.share * 100)}% of the ink" aria-label="pick {c.color}" onclick={() => togglePick(c.color)}></button>
+                  {/each}
                 </div>
               {/if}
+              <div class="samplebox">
+                <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                <img class="sample" bind:this={sampleImg} src="/api/images/{image.id}" alt="Colours to pick from" draggable="false"
+                  onpointerdown={sampleDown} onpointermove={sampleMove} onpointerup={sampleUp}
+                  onpointercancel={() => ((picking = false), (loupe = null))} onpointerleave={(e) => e.pointerType === "mouse" && (loupe = null)} />
+                {#if loupe}
+                  <div class="loupe" style="left:{loupe.left}px;top:{loupe.top}px" aria-hidden="true">
+                    <canvas bind:this={loupeCanvas} style="width:{LOUPE_N * LOUPE_K}px;height:{LOUPE_N * LOUPE_K}px"></canvas>
+                    <div class="hex"><span class="sw" style="background:{loupe.hex}"></span>{loupe.hex}</div>
+                  </div>
+                {/if}
+              </div>
+              <p class="muted small">{matchMedia?.("(pointer: coarse)")?.matches ? "Press on the picture and slide: lift your finger to pick the colour in the box." : "Point at the picture to magnify it; click to pick the colour in the box."}</p>
+              {#if !onlyFills}
+                <label class="small" title="for colours that are tints of each other (a light and a dark blue)"><input type="checkbox"
+                  checked={!!ink.exact} onchange={(e) => (ink.exact = e.target.checked)} /> Exact colour (not its lighter tints)</label>
+                <div class="row">
+                  <label for="tol" class="small">{ink.exact ? "Within" : "Takes in shades within"}</label>
+                  <input id="tol" class="grow" type="range" min={ink.exact ? 0 : 5} max="60" step="1" bind:value={ink.tol} />
+                  <span class="small muted">{ink.tol}</span>
+                </div>
+              {/if}
+              <p class="muted small">{onlyFills ? `Exactly the ${docKind}'s areas in these colours.` : ink.exact ? "Only these colours, near enough." : "Each picked colour takes in its lighter tints too."}
+                Pens that draw the whole picture leave picked colours out.</p>
             </div>
-            <p class="muted small">{matchMedia?.("(pointer: coarse)")?.matches ? "Press on the picture and slide: lift your finger to pick the colour in the box." : "Point at the picture to magnify it; click to pick the colour in the box."}</p>
-            {#if !onlyFills}
-              <label class="small" title="for colours that are tints of each other (a light and a dark blue)"><input type="checkbox"
-                checked={!!ink.exact} onchange={(e) => (ink.exact = e.target.checked)} /> Exact colour (not its lighter tints)</label>
+          {/if}
+
+          <div class="grid2 penkind">
+            <label for="ptype">Pen</label>
+            <div class="row">
+              <select id="ptype" value={ink.type || ""} onchange={(e) => setType(ink, e.target.value)}>
+                <optgroup label="Kinds of pen">{#each Object.entries(penTypes).filter(([, t]) => t.builtin) as [k, t]}<option value={k}>{t.label}</option>{/each}</optgroup>
+                {#if Object.values(penTypes).some((t) => !t.builtin)}<optgroup label="Your pens">{#each Object.entries(penTypes).filter(([, t]) => !t.builtin) as [k, t]}<option value={k}>{t.label}</option>{/each}</optgroup>{/if}
+                <option value="">Other</option>
+              </select>
+              {#if penTypes[ink.type]}{@const pt = penTypes[ink.type]}<span class="muted small">{pt.width} mm{+pt.bleed ? `, bleeds ${pt.bleed}` : ""}{pt.feed ? `, ${pt.feed} mm/min` : ""}{pt.one_way ? ", one way" : ""}{pt.cross === false ? ", no crossing" : ""}</span>{/if}
+            </div>
+            {#if !ink.type}
+              <label for="pen">Nib width (mm)</label><input id="pen" type="number" step="0.05" min="0.05" bind:value={ink.width} />
+              <label for="bleed" title="how much wider the ink spreads on paper at the normal speed; more when it moves slower">Bleed (mm)</label>
+              <input id="bleed" type="number" step="0.05" min="0" bind:value={ink.bleed} />
+              <label for="pfeed" title="leave empty to use the drawing speed in Settings">Speed (mm/min)</label>
+              <input id="pfeed" type="number" step="100" min="100" placeholder={String(live.settings?.feeds?.draw ?? 1800)} bind:value={ink.feed} />
+            {/if}
+            {#if ink.source !== "vector"}
+              <label for="mode">Style</label>
+              <select id="mode" bind:value={ink.mode}>
+                {#each MODES as [m, label]}<option value={m}>{label}</option>{/each}
+              </select>
+            {/if}
+          </div>
+          {#if ink.source !== "vector" && ink.mode === "oneline"}
+            <p class="muted small">The whole picture as one line that never lifts off the paper: it winds tightly where
+              it's dark and loosely where it's light. Works best on a photo with one clear subject (try Cut out the subject).</p>
+          {:else if ink.source !== "vector" && ink.mode === "oneline_lifts"}
+            <p class="muted small">Like One line, but the pen lifts instead of drawing a long line across blank paper, so
+              separate parts (a player and the ball) are each one line of their own.</p>
+          {/if}
+          {#if ink.source !== "vector" && ink.mode === "centreline"}
+            <p class="muted small">One line down the middle of every stroke, the way it was written: nothing is filled in
+              or outlined. Choose a pen about as wide as the writing (nib plus bleed){#if st?.strokeMm}: <strong>its strokes are about
+              {st.strokeMm.toFixed(1)} mm wide</strong> at this size{/if}.</p>
+          {/if}
+          <div class="grid2" class:hidden={ink.source === "vector"}>
+            {#if show("layers")}<label for="lay">Hatch layers</label><input id="lay" type="number" min="1" max="4" bind:value={ink.layers} />{/if}
+            {#if show("levels")}<label for="lev">Contour levels</label><input id="lev" type="number" min="1" max="12" bind:value={ink.levels} />{/if}
+            {#if show("spacing")}<label for="sp">{spacingLabel}</label><input id="sp" type="number" step="0.1" placeholder="auto" bind:value={ink.spacing} />{/if}
+            {#if show("angle")}<label for="ang">Angle (°)</label><input id="ang" type="number" step="5" placeholder="auto" bind:value={ink.angle} />{/if}
+            {#if show("amplitude")}<label for="amp">Wiggle</label><input id="amp" type="number" step="0.1" placeholder="auto" bind:value={ink.amplitude} />{/if}
+            {#if show("anchor")}<label for="anc">Leg held fixed</label><select id="anc" bind:value={p.anchor}><option value="left">left</option><option value="right">right</option></select>{/if}
+            {#if show("threshold")}<label for="thr">Ink darker than (%)</label><input id="thr" type="number" step="5" min="1" max="99" placeholder="auto" bind:value={ink.threshold} />{/if}
+            <label for="blur">Smoothing (px)</label><input id="blur" type="number" step="0.5" min="0" bind:value={ink.blur} />
+            {#if show("simplify")}<label for="simp">Simplify (px)</label><input id="simp" type="number" step="0.5" min="0" bind:value={ink.simplify} />{/if}
+            {#if show("edge")}
+              <label for="edge" title="where the colour stops">Edge</label>
               <div class="row">
-                <label for="tol" class="small">{ink.exact ? "Within" : "Takes in shades within"}</label>
-                <input id="tol" class="grow" type="range" min={ink.exact ? 0 : 5} max="60" step="1" bind:value={ink.tol} />
-                <span class="small muted">{ink.tol}</span>
+                <select id="edge" value={ink.edge_mode || "auto"} onchange={(e) => (ink.edge_mode = e.target.value)}>
+                  <option value="auto">{ink.mode === "scrub" ? "over the line (usual)" : "inside the line (usual)"}</option>
+                  <option value="inside">inside the line</option>
+                  <option value="on">on the line</option>
+                  <option value="over">over the line by…</option>
+                </select>
+                {#if ink.edge_mode === "over"}<input type="number" step="0.5" min="0" placeholder="1" bind:value={ink.edge_mm} /><span class="small muted">mm</span>{/if}
               </div>
             {/if}
-            <p class="muted small">{onlyFills ? `Exactly the ${docKind}'s areas in these colours.` : ink.exact ? "Only these colours, near enough." : "Each picked colour takes in its lighter tints too."}
-              Pens that draw the whole picture leave picked colours out.</p>
-          </div>
-        {/if}
-
-        <div class="grid2 penkind">
-          <label for="ptype">Pen</label>
-          <div class="row">
-            <select id="ptype" value={ink.type || ""} onchange={(e) => setType(ink, e.target.value)}>
-              <optgroup label="Kinds of pen">{#each Object.entries(penTypes).filter(([, t]) => t.builtin) as [k, t]}<option value={k}>{t.label}</option>{/each}</optgroup>
-              {#if Object.values(penTypes).some((t) => !t.builtin)}<optgroup label="Your pens">{#each Object.entries(penTypes).filter(([, t]) => !t.builtin) as [k, t]}<option value={k}>{t.label}</option>{/each}</optgroup>{/if}
-              <option value="">Other</option>
-            </select>
-            {#if penTypes[ink.type]}{@const pt = penTypes[ink.type]}<span class="muted small">{pt.width} mm{+pt.bleed ? `, bleeds ${pt.bleed}` : ""}{pt.feed ? `, ${pt.feed} mm/min` : ""}{pt.one_way ? ", one way" : ""}{pt.cross === false ? ", no crossing" : ""}</span>{/if}
-          </div>
-          {#if !ink.type}
-            <label for="pen">Nib width (mm)</label><input id="pen" type="number" step="0.05" min="0.05" bind:value={ink.width} />
-            <label for="bleed" title="how much wider the ink spreads on paper at the normal speed; more when it moves slower">Bleed (mm)</label>
-            <input id="bleed" type="number" step="0.05" min="0" bind:value={ink.bleed} />
-            <label for="pfeed" title="leave empty to use the drawing speed in Settings">Speed (mm/min)</label>
-            <input id="pfeed" type="number" step="100" min="100" placeholder={String(live.settings?.feeds?.draw ?? 1800)} bind:value={ink.feed} />
-          {/if}
-          {#if ink.source !== "vector"}
-            <label for="mode">Style</label>
-            <select id="mode" bind:value={ink.mode}>
-              {#each MODES as [m, label]}<option value={m}>{label}</option>{/each}
-            </select>
-          {/if}
-        </div>
-        {#if ink.source !== "vector" && ink.mode === "oneline"}
-          <p class="muted small">The whole picture as one line that never lifts off the paper: it winds tightly where
-            it's dark and loosely where it's light. Works best on a photo with one clear subject (try Cut out the subject).</p>
-        {:else if ink.source !== "vector" && ink.mode === "oneline_lifts"}
-          <p class="muted small">Like One line, but the pen lifts instead of drawing a long line across blank paper, so
-            separate parts (a player and the ball) are each one line of their own.</p>
-        {/if}
-        {#if ink.source !== "vector" && ink.mode === "centreline"}
-          <p class="muted small">One line down the middle of every stroke, the way it was written: nothing is filled in
-            or outlined. Choose a pen about as wide as the writing (nib plus bleed){#if st?.strokeMm}: <strong>its strokes are about
-            {st.strokeMm.toFixed(1)} mm wide</strong> at this size{/if}.</p>
-        {/if}
-        <div class="grid2" class:hidden={ink.source === "vector"}>
-          {#if show("layers")}<label for="lay">Hatch layers</label><input id="lay" type="number" min="1" max="4" bind:value={ink.layers} />{/if}
-          {#if show("levels")}<label for="lev">Contour levels</label><input id="lev" type="number" min="1" max="12" bind:value={ink.levels} />{/if}
-          {#if show("spacing")}<label for="sp">{spacingLabel}</label><input id="sp" type="number" step="0.1" placeholder="auto" bind:value={ink.spacing} />{/if}
-          {#if show("angle")}<label for="ang">Angle (°)</label><input id="ang" type="number" step="5" placeholder="auto" bind:value={ink.angle} />{/if}
-          {#if show("amplitude")}<label for="amp">Wiggle</label><input id="amp" type="number" step="0.1" placeholder="auto" bind:value={ink.amplitude} />{/if}
-          {#if show("anchor")}<label for="anc">Leg held fixed</label><select id="anc" bind:value={p.anchor}><option value="left">left</option><option value="right">right</option></select>{/if}
-          {#if show("threshold")}<label for="thr">Ink darker than (%)</label><input id="thr" type="number" step="5" min="1" max="99" placeholder="auto" bind:value={ink.threshold} />{/if}
-          <label for="blur">Smoothing (px)</label><input id="blur" type="number" step="0.5" min="0" bind:value={ink.blur} />
-          {#if show("simplify")}<label for="simp">Simplify (px)</label><input id="simp" type="number" step="0.5" min="0" bind:value={ink.simplify} />{/if}
-          {#if show("edge")}
-            <label for="edge" title="where the colour stops">Edge</label>
-            <div class="row">
-              <select id="edge" value={ink.edge_mode || "auto"} onchange={(e) => (ink.edge_mode = e.target.value)}>
-                <option value="auto">{ink.mode === "scrub" ? "over the line (usual)" : "inside the line (usual)"}</option>
-                <option value="inside">inside the line</option>
-                <option value="on">on the line</option>
-                <option value="over">over the line by…</option>
+            {#if show("join")}
+              <label for="join" title="patches (letters, shapes) closer than this are scrubbed as one: one scribble across the gap, not each over the other">Join patches within (mm)</label>
+              <input id="join" type="number" step="0.5" min="0" placeholder={String(Math.max(3, Math.round(2 * (penTypes[ink.type]?.width ?? ink.width ?? 1) * 10) / 10))} bind:value={ink.join} />
+            {/if}
+            {#if show("thin")}
+              <label for="thin" title="the parts too narrow for this pen to colour inside">Thin parts</label>
+              <select id="thin" value={ink.thin || "line"} onchange={(e) => (ink.thin = e.target.value)}>
+                <option value="line">one line down the middle</option>
+                <option value="skip">leave out</option>
               </select>
-              {#if ink.edge_mode === "over"}<input type="number" step="0.5" min="0" placeholder="1" bind:value={ink.edge_mm} /><span class="small muted">mm</span>{/if}
-            </div>
-          {/if}
-          {#if show("join")}
-            <label for="join" title="patches (letters, shapes) closer than this are scrubbed as one: one scribble across the gap, not each over the other">Join patches within (mm)</label>
-            <input id="join" type="number" step="0.5" min="0" placeholder={String(Math.max(3, Math.round(2 * (penTypes[ink.type]?.width ?? ink.width ?? 1) * 10) / 10))} bind:value={ink.join} />
-          {/if}
-          {#if show("thin")}
-            <label for="thin" title="the parts too narrow for this pen to colour inside">Thin parts</label>
-            <select id="thin" value={ink.thin || "line"} onchange={(e) => (ink.thin = e.target.value)}>
-              <option value="line">one line down the middle</option>
-              <option value="skip">leave out</option>
-            </select>
-          {/if}
-          {#if show("min_len")}<label for="ml">{ink.mode === "centreline" ? "Ignore specks under (mm)" : "Drop strokes under (mm)"}</label><input id="ml" type="number" step="1" min="0" bind:value={ink.min_len} />{/if}
-        </div>
+            {/if}
+            {#if show("min_len")}<label for="ml">{ink.mode === "centreline" ? "Ignore specks under (mm)" : "Drop strokes under (mm)"}</label><input id="ml" type="number" step="1" min="0" bind:value={ink.min_len} />{/if}
+          </div>
 
-        <div class="row wrap area">
-          <span class="small">Only in an area</span>
-          {#if ink.area}
-            <select value={ink.area.outside ? "out" : "in"} onchange={(e) => (ink.area = { ...ink.area, outside: e.target.value === "out" })} aria-label="inside or outside the area">
-              <option value="in">inside it</option><option value="out">outside it</option>
-            </select>
-            <button onclick={() => (ui.areaPick = { for: "ink", active: true })}>Draw again</button>
-            <button onclick={() => (ink.area = null)}>Clear</button>
-          {:else}
-            <button title="drag a box on the board: this pen only draws in it (or outside it)" onclick={() => (ui.areaPick = { for: "ink", active: true })}>Draw it on the board</button>
-          {/if}
-          {#if ui.areaPick?.active && ui.areaPick.for === "ink"}<span class="muted small">drag a box on the board…</span>{/if}
-        </div>
-        <div class="row wrap solo">
-          {#if p.inks.length > 1}
-            <label class="small"><input type="checkbox" bind:checked={solo} /> Show only this pen on the board</label>
-          {/if}
-          {#if st}
-            <span class="muted small">{st.strokes ? `${st.strokes} pen landing${st.strokes === 1 ? "" : "s"} · ${(st.len / 1000).toFixed(1)} m · about ${fmtTime(st.t)} drawing` : "draws nothing"}</span>
-          {/if}
-        </div>
-      </div>
-    {/if}
-    <p class="muted small">Tabs are in drawing order (light colours first usually looks best). The plotter stops at every
-      change of pen and tells you which one to put in.</p>
-  </section>
-{/if}
-
-{#if image}
-  <section>
-    <h3>Drawing on top</h3>
-    {#if drawOn}
-      <DrawLayer shapes={$state.snapshot(p.drawing?.shapes ?? [])} bind:pen={drawPen} />
-      <div class="row"><button class="primary" onclick={() => (drawOn = false)}>Done drawing</button>
-        <span class="muted small">then you can drag the picture again</span></div>
-    {:else}
-      <div class="row">
-        <button onclick={startDrawing}>{drawnCount ? "Edit the drawing" : "Draw on it"}</button>
-        {#if drawnCount}<button onclick={() => (p.drawing = null)}>Remove it</button>{/if}
-        <span class="muted small">{drawnCount ? `${drawnCount} shape${drawnCount === 1 ? "" : "s"}, drawn last with their own pen` : "lines, shapes and lettering over the picture"}</span>
-      </div>
-    {/if}
-  </section>
-{/if}
-
-{#if gcodeEdit && gcodePens.length > 1}
-  <section>
-    <h3>Pens</h3>
-    <p class="muted small">This G-code changes pen {gcodePens.length - 1} time{gcodePens.length > 2 ? "s" : ""} (M6 T…). Say what each pen is:</p>
-    <ol class="inks">
-      {#each gcodePens as pen, i}
-        <li class="row">
-          <input type="color" bind:value={pen.color} />
-          <input class="grow" placeholder={`Pen ${i + 1}: name it`} bind:value={pen.name} />
-          <input type="number" step="0.1" min="0.1" bind:value={pen.width} title="pen width (mm)" /><span class="muted small">mm</span>
-        </li>
-      {/each}
-    </ol>
-  </section>
-{/if}
-
-{#if image || gcodeEdit}
-  <section>
-    {#if cutting}<p class="muted">Cutting out the subject… (the first time, the hub downloads its 176 MB model)</p>{/if}
-    {#if busy}<p class="muted">Generating…</p>
-    {:else if ui.preview}
-      <p class="muted small">
-        {ui.preview.strokes.length} strokes · {(ui.preview.draw_len / 1000).toFixed(1)} m of line ·
-        about {fmtTime(ui.preview.total)} · {ui.preview.lines} lines
-        {#if pensUsed > 1}· {pensUsed} pens, {changes} change{changes === 1 ? "" : "s"}{/if}
-      </p>
-      {#if pensUsed > 1}
-        <div class="pens">
-          {#each ui.preview.pens as pen, i}
-            <span class="pen" title={pen.name || `pen ${i + 1}`}><span class="sw" style="background:{pen.color}"></span>{pen.name || `pen ${i + 1}`} · {pen.width} mm</span>
-          {/each}
+          <div class="row wrap area">
+            <span class="small">Only in an area</span>
+            {#if ink.area}
+              <select value={ink.area.outside ? "out" : "in"} onchange={(e) => (ink.area = { ...ink.area, outside: e.target.value === "out" })} aria-label="inside or outside the area">
+                <option value="in">inside it</option><option value="out">outside it</option>
+              </select>
+              <button onclick={() => (ui.areaPick = { for: "ink", active: true })}>Draw again</button>
+              <button onclick={() => (ink.area = null)}>Clear</button>
+            {:else}
+              <button title="drag a box on the board: this pen only draws in it (or outside it)" onclick={() => (ui.areaPick = { for: "ink", active: true })}>Draw it on the board</button>
+            {/if}
+            {#if ui.areaPick?.active && ui.areaPick.for === "ink"}<span class="muted small">drag a box on the board…</span>{/if}
+          </div>
+          <div class="row wrap solo">
+            {#if p.inks.length > 1}
+              <label class="small"><input type="checkbox" bind:checked={solo} /> Show only this pen on the board</label>
+            {/if}
+            {#if st}
+              <span class="muted small">{st.strokes ? `${st.strokes} pen landing${st.strokes === 1 ? "" : "s"} · ${(st.len / 1000).toFixed(1)} m · about ${fmtTime(st.t)} drawing` : "draws nothing"}</span>
+            {/if}
+          </div>
         </div>
       {/if}
-    {/if}
-    {#each problems as pr}<p class="warn small">{pr}</p>{/each}
-    {#each orderCautions as c}
-      <p class="caution small">⚠ {c.text}
-        {#if c.fix === "first" && inkOfPen(c.later) > inkOfPen(c.earlier) && inkOfPen(c.earlier) >= 0}
-          <button class="link" onclick={() => drawFirst(c)}>Swap the order</button>{/if}</p>
-    {/each}
-    <div class="row">
-      {#if editJob}
-        <button class="primary" disabled={!canSave} onclick={() => save()}>Save changes</button>
-        <button onclick={cancel}>Cancel</button>
+      <p class="muted small">Tabs are in drawing order (light colours first usually looks best). The plotter stops at every
+        change of pen and tells you which one to put in.</p>
+    </section>
+  {/if}
+  {#if image}
+    <section>
+      <h3>Drawing on top</h3>
+      {#if drawOn}
+        <DrawLayer shapes={$state.snapshot(p.drawing?.shapes ?? [])} bind:pen={drawPen} />
+        <div class="row"><button class="primary" onclick={() => (drawOn = false)}>Done drawing</button>
+          <span class="muted small">then you can drag the picture again</span></div>
       {:else}
-        <button class="primary" disabled={!canSave} onclick={() => save()}>Save</button>
-        <button onclick={cancel}>Cancel</button>
+        <div class="row">
+          <button onclick={startDrawing}>{drawnCount ? "Edit the drawing" : "Draw on it"}</button>
+          {#if drawnCount}<button onclick={() => (p.drawing = null)}>Remove it</button>{/if}
+          <span class="muted small">{drawnCount ? `${drawnCount} shape${drawnCount === 1 ? "" : "s"}, drawn last with their own pen` : "lines, shapes and lettering over the picture"}</span>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  {#if gcodeEdit && gcodePens.length > 1}
+    <section>
+      <h3>Pens</h3>
+      <p class="muted small">This G-code changes pen {gcodePens.length - 1} time{gcodePens.length > 2 ? "s" : ""} (M6 T…). Say what each pen is:</p>
+      <ol class="inks">
+        {#each gcodePens as pen, i}
+          <li class="row">
+            <input type="color" bind:value={pen.color} />
+            <input class="grow" placeholder={`Pen ${i + 1}: name it`} bind:value={pen.name} />
+            <input type="number" step="0.1" min="0.1" bind:value={pen.width} title="pen width (mm)" /><span class="muted small">mm</span>
+          </li>
+        {/each}
+      </ol>
+    </section>
+  {/if}
+  {#if pensUsed > 1 && ui.preview}
+    <div class="pens">
+      {#each ui.preview.pens as pen, i}
+        <span class="pen" title={pen.name || `pen ${i + 1}`}><span class="sw" style="background:{pen.color}"></span>{pen.name || `pen ${i + 1}`} · {pen.width} mm</span>
+      {/each}
+    </div>
+  {/if}
+  {#each orderCautions as c}
+    <p class="caution small">⚠ {c.text}
+      {#if c.fix === "first" && inkOfPen(c.later) > inkOfPen(c.earlier) && inkOfPen(c.earlier) >= 0}
+        <button class="link" onclick={() => drawFirst(c)}>Swap the order</button>{/if}</p>
+  {/each}
+{/if}
+
+<!-- 4. Print -->
+{#if active && step === "print" && job}
+  <section>
+    <PrintPanel jobId={job.id} button={false} bind:action={printAction} onJob={(n) => ((job = n), useKey(n.id))} onStarted={started} />
+  </section>
+{/if}
+
+<!-- the footer: what it's doing, and where to go next -->
+{#if active}
+  <div class="spacer" aria-hidden="true"></div>
+  <footer class="cta">
+    <div class="status small" aria-live="polite">
+      {#if cutting}<span class="spin" aria-hidden="true"></span> Cutting out the subject… (the first time, the hub downloads its model)
+      {:else if busy || stepBusy}<span class="spin" aria-hidden="true"></span> {stepBusy ? "Saving…" : "Generating…"}
+      {:else if ui.preview}
+        <span class="muted">{ui.preview.strokes.length} strokes · {(ui.preview.draw_len / 1000).toFixed(1)} m of line ·
+          about {fmtTime(ui.preview.total)}{#if pensUsed > 1} · {pensUsed} pens, {changes} change{changes === 1 ? "" : "s"}{/if}</span>
+      {:else if !gcodeEdit}<span class="muted">Getting the drawing ready…</span>{/if}
+    </div>
+    {#if step !== "print"}{#each problems as pr}<p class="warn small">{pr}</p>{/each}{/if}
+    {#if step === "print" && printAction?.note}<p class="muted small">{printAction.note}</p>{/if}
+    <div class="btns">
+      {#if prevStep}<button onclick={() => goTo(prevStep)} disabled={stepBusy}>← Back</button>{/if}
+      <span class="grow"></span>
+      <button onclick={cancel} title={dirty ? "throw away what isn't saved" : "back to the jobs"}>{dirty ? "Cancel" : "Close"}</button>
+      {#if step !== "print"}
+        <button disabled={!dirty || !canSave || stepBusy} onclick={() => save()}>Save</button>
+        {#if nextStep}
+          <button class="primary" disabled={stepBusy || !reachable(nextStep)} onclick={() => goTo(nextStep)}>
+            {nextStep === "print" && (!job || dirty) ? "Save, then print →" : `${STEP_LABEL[nextStep]} →`}</button>
+        {/if}
+      {:else if printAction}
+        <button class="primary" disabled={printAction.disabled || !printAction.run} onclick={runPrint}>{printAction.label}</button>
       {/if}
     </div>
-  </section>
+    {#if !offer && (dirty || written)}
+      <p class="saved muted small">
+        {#if !job}Not saved as a job yet{:else}Unsaved changes{/if}{autosavedAt ? ` · kept safe at ${clock(autosavedAt)}` : ""}
+        {#if job && (written || autosavedAt)}· <button class="link" onclick={revert}>go back to the saved job</button>{/if}
+      </p>
+    {/if}
+  </footer>
 {/if}
+</div>
 
 <style>
   .editing {
@@ -1438,5 +1722,154 @@
   }
   .solo {
     margin-top: 6px;
+  }
+  /* ---- the steps and the footer */
+  .wiz {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    gap: 4px;
+  }
+  .steps li {
+    flex: 1;
+    display: flex;
+    min-width: 0;
+  }
+  .steps button {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 2px 5px;
+    border: 0;
+    border-bottom: 3px solid var(--line);
+    border-radius: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.2;
+  }
+  .steps button:disabled {
+    opacity: 0.5;
+  }
+  .steps .n {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--line);
+    color: var(--text);
+    font-weight: 700;
+    font-size: 11px;
+  }
+  .steps .lbl {
+    max-width: 100%;
+    text-align: center;
+  }
+  .steps button.past {
+    border-bottom-color: var(--accent-soft);
+    color: var(--text);
+  }
+  .steps button.past .n {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .steps button.on {
+    border-bottom-color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .steps button.on .n {
+    background: var(--accent);
+    color: white;
+  }
+  .offer,
+  .note {
+    background: #fdf0d5;
+    border: 1px solid #e9c46a;
+    border-radius: 6px;
+    padding: 4px 8px 6px;
+    margin: 6px 0;
+  }
+  .offer p {
+    margin: 2px 0 6px;
+  }
+  /* the editor fills the pane, so the footer sits at its bottom on a short step, and stays there
+     (sticky) on a long one that scrolls; on a phone the page scrolls, and it sticks to the screen */
+  .newjob.open {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  .newjob.open > :global(*) {
+    flex: none;
+  }
+  .cta {
+    position: sticky;
+    bottom: -24px;
+    z-index: 4;
+    margin: auto -12px -24px;
+    padding: 8px 12px 12px;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, 0.18);
+  }
+  .spacer {
+    height: 14px;
+  }
+  .cta .status {
+    min-height: 18px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .cta .warn,
+  .cta p {
+    margin: 4px 0 0;
+  }
+  .btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+    align-items: center;
+  }
+  .cta .saved {
+    margin-top: 6px;
+  }
+  .spin {
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--accent-soft);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    flex: none;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .drop img.big {
+    width: 96px;
+    height: 96px;
+  }
+  .check {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  .check input {
+    margin-top: 3px;
   }
 </style>

@@ -11,9 +11,12 @@
   import Queue from "./lib/Queue.svelte";
   import Settings from "./lib/Settings.svelte";
   import Job from "./lib/Job.svelte";
+  import { rememberedEditor, getAutosave } from "./lib/autosave.js";
 
   let selectId = $state(null);
   let editJob = $state(null); // a job open in the editor
+  let startStep = $state(null); // the editor's step to open on (a saved job: Print)
+  let resumeKey = $state(null); // unsaved work (an autosave) to carry on with in the editor
   let composing = $state(false); // the editor (top of Queue) has a picture or job in it: the list hides
   let formKey = $state(0); // bumped to give the editor a fresh start
   let drawing = $state(null); // a blank-page drawing open in the editor: {paper, job}
@@ -78,21 +81,26 @@
     ui.tab = tab;
   }
   function saved(job) {
+    closed(job);
+  }
+  // the editor (or a blank-page drawing) was closed: back to the list, with its job picked
+  function closed(job = null) {
     editJob = null;
+    startStep = null;
+    resumeKey = null;
     drawing = null;
     composing = false;
     formKey++;
-    selectId = job.id;
+    selectId = job?.id ?? null;
     ui.tab = "queue";
   }
-  function cancelled() {
-    editJob = null;
-    drawing = null;
-    composing = false;
-    formKey++;
-    ui.tab = "queue";
+  const cancelled = () => closed();
+  // printing started from the editor: watch it
+  function printed() {
+    closed();
+    go("job");
   }
-  function edit(job) {
+  function edit(job, step = null) {
     if (job.source?.type === "drawing") {
       drawing = { job, paper: job.paper };
       composing = true;
@@ -101,9 +109,29 @@
       return;
     }
     editJob = job;
+    startStep = step;
+    resumeKey = null;
     formKey++;
     ui.tab = "queue";
   }
+  function resume(key) {
+    editJob = null;
+    startStep = null;
+    resumeKey = key;
+    drawing = null;
+    formKey++;
+    ui.tab = "queue";
+  }
+  // a refresh (or the phone reloading the page) opens the editor again where it was, with any unsaved work
+  (async () => {
+    const was = rememberedEditor();
+    if (!was) return;
+    if (was.key && (await getAutosave(was.key))) return resume(was.key);
+    if (was.job_id) {
+      const job = await api.get(`/api/jobs/${was.job_id}`).catch(() => null);
+      if (job) edit(job, was.step);
+    }
+  })();
 
   // Whatever this client is doing, a job that's printing takes over the board (unless you're in the
   // middle of editing one): its drawing, paper, what's been drawn so far and the live pen.
@@ -202,10 +230,10 @@
       {:else if ui.tab === "queue"}
         {#key formKey}
           {#if drawing}<Draw paper={drawing.paper} editJob={drawing.job} onSaved={saved} onCancel={cancelled} />
-          {:else}<NewJob onSaved={saved} onCancel={cancelled} onActive={(v) => (composing = v)} {editJob}
+          {:else}<NewJob onClose={closed} onPrinted={printed} onOpen={edit} onActive={(v) => (composing = v)} {editJob} {startStep} {resumeKey}
               onBlank={(paper) => ((drawing = { paper }), (composing = true), formKey++)} />{/if}
         {/key}
-        {#if !composing && !drawing}<Queue {selectId} onEdit={edit} />{/if}
+        {#if !composing && !drawing}<Queue {selectId} onEdit={edit} onResume={resume} />{/if}
       {:else if live.settings}<Settings />{/if}
     </div>
   </aside>

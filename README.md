@@ -108,8 +108,8 @@ Follow **[firmware/README.md](firmware/README.md)**: put MicroPython on the ESP3
 Open `http://<hub-computer>:8080/` and go to **Settings**. Enter the plotter's address there, unless it has already announced itself. Then:
 
 1. **Control:** right-click the board where the pen really is, then **The pen is here**. Jog a little to check left is left; if it isn't, tick **Left and right motors swapped**.
-2. **New job:** drop in a picture, pick a style, and drag it into place. **Add to queue.**
-3. **Queue:** put the paper up and press **Start**.
+2. **Jobs:** drop in a picture and go through the steps: **Picture** (cut out the subject if you like), **Size and position** (the paper, and drag the drawing into place), **Drawing** (pens and style), then **Print**. Your work is kept as you go, so a refresh loses nothing.
+3. **Print:** put the paper up where the board shows it and press **Print**.
 
 Or print something from your phone.
 
