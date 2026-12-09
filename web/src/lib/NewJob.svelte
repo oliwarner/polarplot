@@ -1895,6 +1895,9 @@
     align-items: flex-start;
   }
   .check input {
+    /* the long text beside it would otherwise squash it (inputs get min-width: 0 in app.css) */
+    flex: none;
+    padding: 0;
     margin-top: 3px;
   }
 </style>
