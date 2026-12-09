@@ -527,8 +527,8 @@ def bbox(paths):
     return [round(float(v), 2) for v in (a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max())]
 
 
-def pen_of(pen, feeds, media=None):
-    """The drawing's pen -> (pen dict for the job, draw feed, line it leaves in mm, rules). A named pen's
+def pen_of(pen, speeds, media=None):
+    """The drawing's pen -> (pen dict for the job, draw speed in mm/s, line it leaves in mm, rules). A named pen's
     preset (the hub puts its current profile on the pen) decides its width, bleed and speed, and the
     rules for laying its lines: gap, one way, drying time (rows interleaved)."""
     pen = dict(pen or {})
@@ -537,14 +537,14 @@ def pen_of(pen, feeds, media=None):
     num = lambda v, d: d if v in (None, "") else float(v)
     if prof:
         width, bleed = num(prof.get("width"), 0.4), num(prof.get("bleed"), 0.0)
-        feed = int(num(pen.get("feed"), num(prof.get("feed"), feeds.get("draw", 1800))))
+        speed = num(pen.get("speed"), num(prof.get("speed"), float(speeds.get("draw", 30.0))))
     else:
         width = float(pen.get("width") or kind.get("width", 0.4))
         bleed = num(pen.get("bleed"), kind.get("bleed", 0.0))
-        feed = int(num(pen.get("feed"), feeds.get("draw", 1800)))
+        speed = num(pen.get("speed"), float(speeds.get("draw", 30.0)))
     med = media or {}
     bleed *= float(med.get("bleed", 1.0))                  # the paper type: more or less spread than printer paper
-    line_w = pen_line_width(width, bleed, feed)
+    line_w = pen_line_width(width, bleed, speed)
     rules = {"gap": num(prof.get("gap"), 0.0), "one_way": bool(prof.get("one_way")),
              "interleave": num(prof.get("dry"), 0.0) * float(med.get("dry", 1.0)) > 0} if prof else {}
     info = {"color": (pen.get("color") or INK_DARK).lower(), "width": round(width, 2),
@@ -553,12 +553,12 @@ def pen_of(pen, feeds, media=None):
         info["label"] = prof.get("label") or ""
     if prof and num(prof.get("dot"), 0.0):
         info["dot"] = round(num(prof.get("dot"), 0.0) * float(med.get("bleed", 1.0)), 2)
-    return info, feed, line_w, rules
+    return info, speed, line_w, rules
 
 
-def doc_paths(doc, feeds):
-    """-> (ordered polylines mm, boxes per shape, hints per shape, pen info, feed)."""
-    pen, feed, line_w, rules = pen_of(doc.get("pen"), feeds, doc.get("media") if isinstance(doc.get("media"), dict) else None)
+def doc_paths(doc, speeds):
+    """speeds: {"draw", "travel"} in mm/s -> (ordered polylines mm, boxes per shape, hints per shape, pen info, speed)."""
+    pen, speed, line_w, rules = pen_of(doc.get("pen"), speeds, doc.get("media") if isinstance(doc.get("media"), dict) else None)
     paths, kept, boxes, hints = [], [], [], []
     for s in doc.get("shapes") or []:
         ps, hint = shape_paths(s, line_w, rules)
@@ -569,11 +569,12 @@ def doc_paths(doc, feeds):
             kept += ps
         else:
             paths += ps
-    return ig.order_paths(paths, reverse=not rules.get("one_way")) + kept, boxes, hints, pen, feed
+    return ig.order_paths(paths, reverse=not rules.get("one_way")) + kept, boxes, hints, pen, speed
 
 
-def generate(doc, feeds):
-    """Document -> (G-code text, info): "pens", "boxes" (each shape's bounding box, mm), "hints"."""
-    paths, boxes, hints, pen, feed = doc_paths(doc, feeds)
-    body = ig.program_ops(paths, feed, int(feeds.get("travel", 3600)))
+def generate(doc, speeds):
+    """Document, speeds ({"draw", "travel"}, mm/s) -> (G-code text, info): "pens", "boxes" (each shape's
+    bounding box, mm), "hints"."""
+    paths, boxes, hints, pen, speed = doc_paths(doc, speeds)
+    body = ig.program_ops(paths, speed, float(speeds.get("travel", 60.0)))
     return "\n".join(ig.op_text(o) for o in body), {"pens": [pen], "boxes": boxes, "hints": hints}

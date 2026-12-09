@@ -248,7 +248,7 @@ class Calibration:
         if v not in [r["speed"] for r in t["results"]]:
             raise RuntimeError(f"{v:g} mm/s wasn't tested")
         t["picked"] = v
-        self.hub.settings.update({"feeds": {"travel": int(v * 60)}, "speed_limit": v})
+        self.hub.settings.update({"speeds": {"travel": v}, "speed_limit": v})
         await self.hub.broadcast({"type": "settings", "settings": self.hub.settings.data})
         await self._changed()
 

@@ -14,24 +14,24 @@ import math
 import numpy as np
 
 from hub import drawing
-from hub.config import pen_line_width
+from hub.config import gcode_f, pen_line_width
 
 W, H = 210.0, 148.0
-SPEEDS = [600, 1000, 1500, 2200, 3200, 4500]       # mm/min
+SPEEDS = [10, 15, 25, 35, 50, 75]                  # mm/s (cards printed before 2026-12 say mm/min: 600 to 4500)
 DWELLS = [0, 200, 500, 1000, 2000]                 # ms held down
 HEAVY = [4.0, 3.0, 2.2, 1.6, 1.25, 1.0]            # row spacing, in line widths (1.0: lines touch)
 LAYING = [("both", "back and forth"), ("oneway", "one way"), ("crossed", "crossed"), ("alternate", "alternate rows")]  # a b c d
 
 
-def line_of(profile, feeds):
-    feed = float(profile.get("feed") or feeds.get("draw", 1800))
-    return pen_line_width(float(profile.get("width") or 0.4), float(profile.get("bleed") or 0), feed), feed
+def line_of(profile, speeds):
+    speed = float(profile.get("speed") or speeds.get("draw", 30.0))
+    return pen_line_width(float(profile.get("width") or 0.4), float(profile.get("bleed") or 0), speed), speed
 
 
-def legend(profile, feeds):
-    """What the card tests, with the values each mark stands for."""
-    lw, feed = line_of(profile, feeds)
-    return {"line": round(lw, 2), "feed": int(feed), "speeds": SPEEDS, "dwells": DWELLS,
+def legend(profile, speeds):
+    """What the card tests, with the values each mark stands for (speeds in mm/s)."""
+    lw, speed = line_of(profile, speeds)
+    return {"line": round(lw, 2), "speed": round(speed, 2), "speeds": SPEEDS, "dwells": DWELLS,
             "heaviness": [{"mark": chr(65 + i), "spacing": round(k * lw, 2), "gap": round(max(0.0, (k - 1) * lw), 2)}
                           for i, k in enumerate(HEAVY)],
             "laying": [{"key": k, "label": t, "mark": "abcd"[i]} for i, (k, t) in enumerate(LAYING)]}
@@ -40,8 +40,8 @@ def legend(profile, feeds):
 class _G:
     """A little G-code writer that keeps the pen state."""
 
-    def __init__(self, travel):
-        self.out, self.down, self.travel = ["G90", "M5"], False, travel
+    def __init__(self, travel):                                  # mm/s
+        self.out, self.down, self.travel = ["G90", "M5"], False, gcode_f(travel)
 
     def up(self):
         if self.down:
@@ -52,7 +52,7 @@ class _G:
         self.up()
         self.out.append(f"G0 X{x:.2f} Y{y:.2f} F{self.travel}")
 
-    def draw(self, pts, feed):
+    def draw(self, pts, speed):                                  # mm/s
         pts = np.asarray(pts, float)
         if len(pts) < 2:
             return
@@ -60,21 +60,21 @@ class _G:
         self.out.append("M3")
         self.down = True
         for x, y in pts[1:]:
-            self.out.append(f"G1 X{x:.2f} Y{y:.2f} F{int(feed)}")
+            self.out.append(f"G1 X{x:.2f} Y{y:.2f} F{gcode_f(speed)}")
         self.up()
 
-    def tap(self, x, y, ms, feed):
+    def tap(self, x, y, ms, speed):
         self.go(x, y)
         self.out.append("M3")
         self.down = True
         if ms:
             self.out.append(f"G4 P{int(ms)}")
-        self.out.append(f"G1 X{x + 0.05:.2f} Y{y:.2f} F{int(feed)}")
+        self.out.append(f"G1 X{x + 0.05:.2f} Y{y:.2f} F{gcode_f(speed)}")
         self.up()
 
     def text(self, s, x, y, size=2.6, align="left"):
         for p in drawing.text_geometry({"type": "text", "x": x, "y": y, "text": s, "size": size, "font": "sans", "align": align})[0]:
-            self.draw(p, 1800)
+            self.draw(p, 30.0)                            # labels: at 30 mm/s
 
 
 def _rows(x0, y0, w, h, spacing, vertical=False):
@@ -95,16 +95,16 @@ def _rows(x0, y0, w, h, spacing, vertical=False):
     return out
 
 
-def card(label, profile, feeds):
+def card(label, profile, speeds):
     """-> (G-code text, legend). Only short labels go on the card, sized for the pen (a fat pen can't
     write small) and spaced for it; how to read it is in the pen editor."""
-    lg = legend(profile, feeds)
-    lw, feed = lg["line"], lg["feed"]
+    lg = legend(profile, speeds)
+    lw = lg["line"]
     ts0 = min(5.0, max(2.4, 3.2 * lw))                  # label height
     # a fat pen needs bigger labels and more room: shrink the labels and patches until it fits the card
     for k in (1.0, 0.9, 0.8, 0.7, 0.6):
         for ph3 in (14.0, 11.0, 8.0):
-            g, end = _layout(label, lg, max(2.4, ts0 * k), ph3, int(feeds.get("travel", 3600)))
+            g, end = _layout(label, lg, max(2.4, ts0 * k), ph3, float(speeds.get("travel", 60.0)))
             if end <= H - 4:
                 return "\n".join(g.out), lg
     return "\n".join(g.out), lg
@@ -112,7 +112,7 @@ def card(label, profile, feeds):
 
 def _layout(label, lg, ts, ph3, travel):
     """Draw the card with labels ts mm high and heaviness patches ph3 mm tall -> (writer, bottom y)."""
-    lw, feed = lg["line"], lg["feed"]
+    lw, speed = lg["line"], lg["speed"]
     pad = max(1.5, lw)                                  # clear paper between things (a fat line needs more)
     clear = lw + pad                                    # from one drawn edge to the next: half a line each side
     drop = 0.35 * ts                                    # how far letters like p and g hang below the line
@@ -138,7 +138,7 @@ def _layout(label, lg, ts, ph3, travel):
     y = heading(2, "landing", y)
     for i, ms in enumerate(DWELLS):
         x = 16 + i * 26
-        g.tap(x, y + lw, ms, feed)
+        g.tap(x, y + lw, ms, speed)
         g.text(f"{ms / 1000:g}", x, y + 2 * lw + clear + ts, ts, "centre")
     y += 2 * lw + clear + ts + drop + clear
 
@@ -148,7 +148,7 @@ def _layout(label, lg, ts, ph3, travel):
     for i, hv in enumerate(lg["heaviness"]):
         x0 = 10 + i * 32
         for r in _rows(x0, y, 26, ph, hv["spacing"]):
-            g.draw(r, feed)                                      # one way, in order: only the spacing changes
+            g.draw(r, speed)                                      # one way, in order: only the spacing changes
         g.text(hv["mark"], x0 + 13, y + ph + clear + ts, ts, "centre")
     y += ph + clear + ts + drop + clear
 
@@ -163,16 +163,16 @@ def _layout(label, lg, ts, ph3, travel):
             pts = []
             for j, (a, b) in enumerate(rows):
                 pts += [a, b] if j % 2 == 0 else [b, a]
-            g.draw(pts, feed)
+            g.draw(pts, speed)
         elif key == "oneway":
             for r in rows:
-                g.draw(r, feed)
+                g.draw(r, speed)
         elif key == "crossed":
             for r in rows + _rows(x0, y, w, ph, sp, vertical=True):
-                g.draw(r, feed)
+                g.draw(r, speed)
         else:                                                    # alternate rows first, then the ones between
             for r in rows[0::2] + rows[1::2]:
-                g.draw(r, feed)
+                g.draw(r, speed)
         g.text("abcd"[i], x0 + w / 2, y + ph + clear + ts, ts, "centre")
     g.go(0, 0)
     return g, y + ph + clear + ts + drop + lw / 2

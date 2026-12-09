@@ -11,7 +11,7 @@ import math
 import re
 
 RAPID_MM_S = 60.0          # the firmware's G0 speed
-MAX_MM_S = 100.0           # the firmware's speed cap
+MAX_MM_S = 150.0           # the firmware's speed cap (agent.py MAX_SPEED_MM_S)
 PEN_S = 0.26               # pen servo time per M3/M5 (eased: ~0.25 s down, ~0.15 s up, plus settling)
 ARC_SEG_MM = 0.8           # arcs are cut into chords about this long
 

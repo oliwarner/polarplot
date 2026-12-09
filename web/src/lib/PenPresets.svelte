@@ -116,8 +116,8 @@
         <input id="pw" type="number" step="0.05" min="0.05" bind:value={v.width} />
         <label for="pbl" title="how much wider the ink spreads at the normal speed; more when it moves slower">Bleed (mm)</label>
         <input id="pbl" type="number" step="0.05" min="0" bind:value={v.bleed} />
-        <label for="pf" title="its own drawing speed; empty: the speed in Settings">Speed (mm/min)</label>
-        <input id="pf" type="number" step="100" min="100" placeholder={String(live.settings?.feeds?.draw ?? 1800)} bind:value={v.feed} />
+        <label for="pf" title="its own drawing speed; empty: the speed in Settings">Speed (mm/s)</label>
+        <input id="pf" type="number" step="1" min="1" placeholder={String(live.settings?.speeds?.draw ?? 30)} bind:value={v.speed} />
         <label for="pd" title="the blot it leaves where it touches down (shown in the preview)">Blot on landing (mm)</label>
         <input id="pd" type="number" step="0.05" min="0" bind:value={v.dot} />
         <label for="pg" title="the least clear paper left between neighbouring lines; hatching and fills are spaced to keep it">Gap between lines (mm)</label>
@@ -160,9 +160,9 @@
               <span class="small">1 speed: the cleanest wave</span>
               <div class="chips">
                 {#each legend.speeds as sp}
-                  <button class:on={near(v.feed || legend.feed, sp) && v.feed !== ""} onclick={() => (v.feed = sp)}>{sp}</button>
+                  <button class:on={near(v.speed || legend.speed, sp) && v.speed !== ""} onclick={() => (v.speed = sp)}>{sp}</button>
                 {/each}
-                <button class:on={v.feed === ""} title="use the speed in Settings" onclick={() => (v.feed = "")}>usual</button>
+                <button class:on={v.speed === ""} title="use the speed in Settings" onclick={() => (v.speed = "")}>usual</button>
               </div>
               <span class="small">2 landing: how wide the blot on the first tap is</span>
               <div class="chips">

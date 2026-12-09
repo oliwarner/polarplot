@@ -23,7 +23,8 @@ from . import documents, drawing, firmware, geometry, pipeline, testcard
 from .autosave import Autosaves
 from .notify import Notifier
 from .calibration import Calibration
-from .config import DATA_DIR, DEFAULT_MEDIA, MEDIA, PAPERS, PEN_FIELDS, PEN_TYPES, Settings, pen_presets
+from .config import (DATA_DIR, DEFAULT_MEDIA, MEDIA, MIN_SPEED, PAPERS, PEN_FIELDS, PEN_TYPES, Settings, migrate_settings,
+                     migrate_speeds, pen_presets)
 from .gcode import clip_text, default_pens, job_pens, normalise
 from .jobs import RESUMABLE, JobStore
 from .plotter import NotConnected, PlotterLink
@@ -295,6 +296,8 @@ async def get_pens():
 
 
 def _clean_pen(v):
+    v = dict(v)
+    migrate_speeds(v)                       # a page from before speeds were mm/s may still send "feed"
     out = {}
     for k, d in PEN_FIELDS.items():
         if k not in v:
@@ -306,8 +309,8 @@ def _clean_pen(v):
             out[k] = [m for m in (x or []) if m in MEDIA]
         elif isinstance(d, float):
             out[k] = max(0.0, float(x or 0))
-        elif k == "feed":
-            out[k] = "" if x in (None, "") else max(100, int(float(x)))
+        elif k == "speed":
+            out[k] = "" if x in (None, "") else round(max(MIN_SPEED, float(x)), 2)
         else:
             out[k] = str(x or "")[:80]
     if "width" in out:
@@ -358,7 +361,7 @@ async def pen_testcard_legend(key: str):
     pr = pen_presets(hub.settings).get(key)
     if not pr:
         raise HTTPException(404, "no such pen")
-    return testcard.legend(pr, hub.settings["feeds"])
+    return testcard.legend(pr, hub.settings["speeds"])
 
 
 @app.post("/api/pens/{key}/testcard")
@@ -367,7 +370,7 @@ async def pen_testcard(key: str, req: dict = Body(default={})):
     pr = pen_presets(hub.settings).get(key)
     if not pr:
         raise HTTPException(404, "no such pen")
-    text, lg = testcard.card(pr["label"], pr, hub.settings["feeds"])
+    text, lg = testcard.card(pr["label"], pr, hub.settings["speeds"])
     program = await asyncio.get_running_loop().run_in_executor(None, normalise, text)
     cur = hub.settings["paper"]
     paper = {"preset": "A5 landscape", "w": testcard.W, "h": testcard.H, "x": cur.get("x", 150.0), "y": cur.get("y", 150.0),
@@ -448,7 +451,7 @@ async def regenerate(job):
         params["inks"] = with_profiles(params.get("inks"))
         if isinstance(params.get("drawing"), dict):
             params["drawing"] = dict(params["drawing"], pen=with_profiles([params["drawing"].get("pen") or {}])[0])
-        params["feed"], params["travel"] = int(hub.settings["feeds"]["draw"]), int(hub.settings["feeds"]["travel"])
+        params["speed"], params["travel_speed"] = float(hub.settings["speeds"]["draw"]), float(hub.settings["speeds"]["travel"])
         params["media"] = media_of(job["paper"])
         ox, oy = origin
         motors = hub.link.motors()
@@ -458,7 +461,7 @@ async def regenerate(job):
         doc = dict(src["doc"])
         doc["pen"] = with_profiles([doc.get("pen") or {}])[0]
         doc["media"] = media_of(job["paper"])
-        text, info = await loop.run_in_executor(None, drawing.generate, doc, hub.settings["feeds"])
+        text, info = await loop.run_in_executor(None, drawing.generate, doc, hub.settings["speeds"])
     else:
         return False                                  # G-code: what it is, it stays
     if rect:
@@ -558,6 +561,7 @@ async def put_settings(upd: dict = Body(...)):
     # kept by their own endpoints: a Settings page holding an old copy mustn't bring back what was removed
     for k in ("pen_presets", "last_pen"):
         upd.pop(k, None)
+    migrate_settings(upd)                   # "feeds" in mm/min from a page loaded before speeds were mm/s
     hub.settings.update(upd)
     if hub.link.addr != old_addr:
         hub.link.reconnect()
@@ -1009,13 +1013,14 @@ async def generate(req: dict = Body(...)):
     if not path:
         raise HTTPException(404, "image not found")
     params = dict(req.get("params", {}))
+    migrate_speeds(params)                       # from a page loaded before speeds were mm/s
     params["inks"] = with_profiles(params.get("inks"))
     if isinstance(params.get("drawing"), dict):
         params["drawing"] = dict(params["drawing"], pen=with_profiles([params["drawing"].get("pen") or {}])[0])
     params["media"] = media_of(req.get("paper"))  # the paper type it's set to be printed on
-    feeds = hub.settings["feeds"]                # speeds are global settings (a pen may set its own)
-    params["feed"] = int(feeds.get("draw", 1800))
-    params["travel"] = int(feeds.get("travel", 3600))
+    speeds = hub.settings["speeds"]              # mm/s, global settings (a pen may set its own)
+    params["speed"] = float(speeds.get("draw", 30.0))
+    params["travel_speed"] = float(speeds.get("travel", 60.0))
     offset = req.get("offset") or {"x": 0.0, "y": 0.0}
     paper = req.get("paper") or hub.settings["paper"]
     ox, oy = geometry.origin(paper, offset)
@@ -1047,12 +1052,13 @@ async def draw(req: dict = Body(...)):
     """A drawing made on a blank page ({doc: {shapes, pen}, paper}) -> preview (kept for a while, so it
     can become a job), plus each shape's bounding box for picking shapes on the board."""
     doc = dict(req.get("doc") or {})
+    migrate_speeds(doc)
     doc["pen"] = with_profiles([doc.get("pen") or {}])[0]
     doc["media"] = media_of(req.get("paper"))
     paper = req.get("paper") or hub.settings["paper"]
     loop = asyncio.get_running_loop()
     try:
-        text, info = await loop.run_in_executor(None, drawing.generate, doc, hub.settings["feeds"])
+        text, info = await loop.run_in_executor(None, drawing.generate, doc, hub.settings["speeds"])
     except Exception as e:  # noqa
         raise HTTPException(400, f"drawing failed: {e}")
     program = await loop.run_in_executor(None, normalise, text)
@@ -1164,7 +1170,7 @@ async def print_document(file: UploadFile = File(...), content_type: str = Form(
         raise HTTPException(400, "that document has no pages")
     base = re.sub(r"\.(pdf|png|jpe?g|pwg|urf)$", "", (name or "").strip(), flags=re.I) or "printed page"
     sheet = _media_mm(media, media_col)
-    feeds = hub.settings["feeds"]
+    speeds = hub.settings["speeds"]
     made = []
     for i, page in enumerate(pages, 1):
         pw, ph = page.get("w"), page.get("h")
@@ -1181,7 +1187,7 @@ async def print_document(file: UploadFile = File(...), content_type: str = Form(
             sx, sy = (paper["w"] / pw, paper["h"] / ph) if pw and ph else (1.0, 1.0)
             s = min(sx, sy)                      # a page that doesn't match the sheet is scaled to fit it
             paths = [p * s for p in page["paths"]]
-            text = await loop.run_in_executor(None, _vector_gcode, paths, int(feeds["draw"]), int(feeds["travel"]))
+            text = await loop.run_in_executor(None, _vector_gcode, paths, float(speeds["draw"]), float(speeds["travel"]))
             program = await loop.run_in_executor(None, normalise, text)
             b = program.bbox()
             job = hub.store.create(title, {"type": "gcode", "file": f"{base}.pdf", "flip_y": False, "printed": True},
@@ -1200,7 +1206,7 @@ async def print_document(file: UploadFile = File(...), content_type: str = Form(
             margin = 0.0 if page.get("w") else float(cfg.get("margin", 10.0))
             params = dict(pipeline.DEFAULT_PARAMS, mode=style, width=paper["w"], height=paper["h"], margin=margin,
                           levels=2 if style == "contour" else 4, simplify=0.5 if style == "contour" else 1.0,
-                          feed=int(feeds["draw"]), travel=int(feeds["travel"]))
+                          speed=float(speeds["draw"]), travel_speed=float(speeds["travel"]))
             m = hub.link.motors()[0]
             center = (m[0] - paper["x"], m[1] - paper["y"])
             try:
@@ -1224,10 +1230,10 @@ async def print_document(file: UploadFile = File(...), content_type: str = Form(
     return made
 
 
-def _vector_gcode(paths, feed, travel):
+def _vector_gcode(paths, speed, travel):        # mm/s
     import img2gcode as ig
     ordered = ig.order_paths([np.asarray(p, float) for p in paths if len(p) >= 2])
-    return "\n".join(ig.op_text(o) for o in ig.program_ops(ordered, feed, travel))
+    return "\n".join(ig.op_text(o) for o in ig.program_ops(ordered, speed, travel))
 
 
 def _page_image(gray):
