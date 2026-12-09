@@ -89,7 +89,7 @@ MS1 and MS2 give each driver its UART **address** (A = 0, B = 1); microstepping 
 
 - **Set the buck to 5.0 V before connecting it.** Adjustable modules often ship set much higher. Its output goes to the ESP32's **5V** pin, never the 3V3 pin.
 - **Keep the drivers' logic (VIO) on 3.3 V.** The ESP32-C3's pins are not 5 V tolerant, and the drivers answer on the UART at their VIO voltage.
-- **Don't plug in USB while the buck powers the board**, unless there's a diode (for example a 1N5819) between the buck and the 5V pin: on many C3 boards USB and the 5V pin are joined. Firmware updates go over Wi-Fi, so you rarely need USB.
+- **Don't plug in USB while the buck is wired to the board's 5V pin**, even with the supply off, unless there's a diode (for example a 1N5819) between the buck and the 5V pin: on many C3 boards USB and the 5V pin are joined, and USB would feed back into the buck. For USB work, take the buck's wire off the 5V pin and leave the rest connected ([firmware/README.md](../firmware/README.md#first-install-usb)). Firmware updates go over Wi-Fi, so you rarely need USB.
 - **Keep the capacitor across VM.** When the gondola's weight drives a motor downhill, it pushes energy back into the supply. A battery soaks that up; a mains supply can't.
 - **Never plug or unplug a motor while it's powered.** It destroys TMC2209s.
 - **A power cut drops the gondola,** because the motors stop holding. The hub notices the restart and asks you to check the pen position before it plots again.

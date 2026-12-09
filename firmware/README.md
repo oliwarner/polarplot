@@ -16,7 +16,9 @@ MicroPython for the ESP32-C3. It joins your Wi-Fi, takes G-code and set-up comma
 
 You need [`esptool`](https://github.com/espressif/esptool) and [`mpremote`](https://docs.micropython.org/en/latest/reference/mpremote.html) (`pipx install esptool mpremote`). Run everything below from this folder (`cd firmware`).
 
-Before you plug in the USB cable, unplug the 5 V buck from the board (or fit the diode in [the hardware guide](../hardware/README.md#things-that-matter)): on many C3 boards USB and the 5V pin are joined. The 12 V motor supply can stay on, and needs to be on for step 2. On Linux, if the port is refused, add yourself to the `dialout` group (`sudo usermod -aG dialout $USER`, then log in again).
+**Power while on USB.** The 12 V supply feeds the buck, and the buck feeds the ESP32's 5V pin, which on many C3 boards is joined to USB's 5 V. So for every step below, take the one wire from the buck's output to the ESP32's **5V** pin off, even with the supply switched off (USB would otherwise push 5 V back into the buck, the servo and the 12 V side). Leave everything else connected, grounds included: the board then runs from USB, and the buck still feeds the servo when the 12 V supply is on. If you fitted the diode in [the hardware guide](../hardware/README.md#things-that-matter), there's nothing to take off. The 12 V supply can be on or off for flashing; the wiring test in step 2 needs it on, and the drivers only talk with it on.
+
+On Linux, if the port is refused, add yourself to the `dialout` group (`sudo usermod -aG dialout $USER`, then log in again).
 
 1. **Put MicroPython on the board.** Download the ESP32-C3 build from [micropython.org/download/ESP32_GENERIC_C3](https://micropython.org/download/ESP32_GENERIC_C3/) (1.24 or later; developed on 1.29), then:
 
@@ -27,7 +29,7 @@ Before you plug in the USB cable, unplug the 5 V buck from the board (or fit the
 
    (esptool 4.x spells these `erase_flash` and `write_flash`.) If esptool can't find the board, add `--port /dev/ttyACM0` (or your port). If it still can't connect, hold the board's BOOT button while you plug it in, then let go. Drop `--baud 460800` if flashing fails partway.
 
-2. **Test the wiring, gently.** With the belts off the pulleys (or the gondola resting on something) and the motor supply on:
+2. **Test the wiring, gently.** Switch the 12 V supply on, with the belts off the pulleys (or the gondola resting on something), then:
 
    ```sh
    mpremote mount . exec "import bringup"
@@ -60,7 +62,7 @@ Before you plug in the USB cable, unplug the 5 V buck from the board (or fit the
 
    As it starts, it prints its address (`READY: G-code server on 192.168.1.50 port 2323 …`). Note that the motors switch on and hold from here on, at full current.
 
-5. **Unplug the USB cable, plug the buck back in,** and it starts on its own. With `HUB` set, it announces itself and the hub picks it up. Otherwise, put its address in the hub's Settings tab. From now on, firmware updates go over Wi-Fi.
+5. **Unplug the USB cable, then put the buck's wire back on the 5V pin** (switch the 12 V supply off to do it). Switch on, and it starts on its own. With `HUB` set, it announces itself and the hub picks it up. Otherwise, put its address in the hub's Settings tab. From now on, firmware updates go over Wi-Fi.
 
 If the drivers don't answer (motor power off, wiring), the server still starts and reports it, and it retries every few seconds. So you can always reach it to find out what's wrong.
 
