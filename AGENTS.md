@@ -28,6 +28,7 @@ The hub is the plotter's **only** client. Nothing else should hold the TCP conne
 | Over-the-air updates and rollback | `server.py` `firmware()`, `fwsafe.py`, and on the hub side `hub/firmware.py` |
 | Belt-stop homing (experimental) | `firmware/homing.py`, loaded only when `HOME` is sent |
 | Pictures → lines | `img2gcode.py` (the algorithms), `hub/pipeline.py` (jobs, pens, colours) |
+| Cutting the subject out of a photo | `hub/cutout.py` (U²-Net via OpenCV DNN; the model is downloaded on first use, not committed) |
 | Shapes and lettering | `hub/drawing.py`, fonts in `hub/fonts/` |
 | PDFs, SVGs and the network printer | `hub/documents.py` (an SVG is turned into a one-page PDF with `rsvg-convert`, then handled exactly like a PDF), `hub/printer.py`, `hub/print_job.py` |
 | G-code from elsewhere | `hub/gcode.py` (rewrites any G-code into the plotter's small dialect) |

@@ -48,7 +48,7 @@ def decode_image(data):
 DEFAULT_PARAMS = dict(mode="hatch", width=150.0, height=200.0, margin=5.0, pen=1.5, levels=4, layers=3,
                       spacing=None, blur=1.5, simplify=1.0, min_len=3.0, amplitude=None, contrast=True,
                       invert=False, feed=1800, travel=3600, rotate=0, colors=1, inks=None, match_pens=False,
-                      stretch=False, trim=False, threshold=None, drawing=None, crop=None, media=None)
+                      stretch=False, trim=False, threshold=None, drawing=None, crop=None, media=None, cutout=False)
 # style settings an ink may set for itself ("" or missing = the job's)
 INK_KEYS = ("mode", "width", "spacing", "angle", "levels", "layers", "amplitude", "blur", "simplify", "min_len",
             "threshold", "feed", "bleed", "type")
@@ -644,6 +644,20 @@ def content_box(img, pad=0.01):
     return [int(max(0, x0 - m)), int(max(0, y0 - m)), int(min(w, x1 + m)), int(min(h, y1 + m))]
 
 
+def cut_out(image_path, img):
+    """The picture with everything but its subject faded to white (hub/cutout.py)."""
+    from hub import cutout                          # only loaded (and the model fetched) when asked for
+    return cutout.on_paper(img, cutout.cached_mask(image_path, img))
+
+
+def subject_box(image_path):
+    """content_box of the picture once its subject is cut out: what Trim will keep."""
+    img = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("image not found")
+    return content_box(cut_out(image_path, img))
+
+
 def stretch_to(gray, w_mm, h_mm):
     """Resample a picture to the w:h shape, keeping about the same number of pixels (so line
     detail and the time taken don't change)."""
@@ -673,6 +687,8 @@ def generate(image_path, params, center_mm):
         raise ValueError("image not found")
     if img.ndim == 3 and img.shape[2] == 4:
         img = img[:, :, :3]
+    if p.get("cutout"):                              # only the subject: the rest of the photo becomes paper
+        img = cut_out(image_path, img)
     vec = load_vector(image_path)                    # a PDF page's own lines, if it was one
     h0, w0 = img.shape[:2]
     img0 = img

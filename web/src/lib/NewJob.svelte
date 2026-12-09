@@ -17,7 +17,7 @@
   const DEFAULTS = {
     mode: "hatch", width: 150, height: 200, margin: 0, pen: 1.5, levels: 4, layers: 3, spacing: "",
     blur: 1.5, simplify: 1, min_len: 3, amplitude: "", contrast: true, invert: false,
-    anchor: "left", rotate: 0, colors: 1, inks: null, match_pens: false, stretch: false, trim: true,
+    anchor: "left", rotate: 0, colors: 1, inks: null, match_pens: false, stretch: false, trim: true, cutout: false,
     // placement on the paper, like CSS background-size / -position: size_mode original | fit | cover |
     // stretch | custom; align_x left | centre | right | custom; align_y top | centre | bottom | custom
     size_mode: "fit", align_x: "centre", align_y: "centre", place_margin: 10, lock: true, crop: null,
@@ -83,13 +83,13 @@
 
   const uses = {
     layers: ["hatch", "both"], levels: ["contour", "both"], simplify: ["contour", "both", "centreline"],
-    spacing: ["hatch", "both", "halftone", "fuzz", "radial", "neat", "contour_fill", "scrub"],
+    spacing: ["hatch", "both", "halftone", "fuzz", "radial", "neat", "contour_fill", "scrub", "oneline", "oneline_lifts"],
     min_len: ["hatch", "both", "contour", "fuzz", "radial", "centreline"],
     amplitude: ["fuzz", "radial"], anchor: ["radial"], threshold: ["centreline"], angle: ["hatch", "both", "halftone", "neat", "scrub"],
     edge: ["neat", "contour_fill", "scrub"], thin: ["neat", "contour_fill"], join: ["scrub"],
   };
   const show = (k) => !uses[k] || uses[k].includes(ink?.mode);
-  const spacingLabel = $derived(ink?.mode === "halftone" ? "Dot spacing" : ["fuzz", "radial", "neat", "scrub"].includes(ink?.mode) ? "Row spacing"
+  const spacingLabel = $derived(["oneline", "oneline_lifts"].includes(ink?.mode) ? "Line spacing in the dark" : ink?.mode === "halftone" ? "Dot spacing" : ["fuzz", "radial", "neat", "scrub"].includes(ink?.mode) ? "Row spacing"
     : ink?.mode === "contour_fill" ? "Ring spacing" : "Hatch spacing");
 
   // ---- set up: a new job starts on the default paper; an edited one loads everything it had
@@ -295,7 +295,7 @@
   const docKind = $derived(/\.svgz?$/i.test(image?.source?.name || "") ? "SVG" : "PDF");
   // the picture's own shape (px) after trimming and turning
   function shape() {
-    const t = p.trim && image?.trim;
+    const t = p.trim && ((p.cutout && image?.subjectTrim) || image?.trim);
     const w = image ? (t ? t[2] - t[0] : image.w) : 1,
       h = image ? (t ? t[3] - t[1] : image.h) : 1;
     return (p.rotate || 0) % 180 ? [h, w] : [w, h];
@@ -356,7 +356,7 @@
   }
   // keep it placed as things change (not while typing a custom size: that's what Custom is for)
   $effect(() => {
-    void [ui.paper?.w, ui.paper?.h, p.place_margin, p.size_mode, p.align_x, p.align_y, p.rotate, p.trim, image?.id, ready,
+    void [ui.paper?.w, ui.paper?.h, p.place_margin, p.size_mode, p.align_x, p.align_y, p.rotate, p.trim, p.cutout, image?.id, image?.subjectTrim, ready,
       gcodeEdit && ui.preview?.bbox?.join()];
     if (ready && (image || gcodeEdit)) untrack(place);
   });
@@ -631,6 +631,19 @@
     if (gcodeEdit && ui.preview && gcodePens.length) ui.preview.pens = gcodePens.map((q) => ({ ...q, width: +q.width || 0.5 }));
   });
 
+  // ---- cut the subject out: the hub runs a model over the picture (the first time, it downloads it).
+  // What Trim keeps is then the subject, so the drawing is sized and placed by that.
+  let cutting = $state(false);
+  $effect(() => {
+    if (!p.cutout || !image?.id || image.subjectTrim) return;
+    const id = image.id;
+    cutting = true;
+    api.get(`/api/images/${id}/subject`)
+      .then((r) => { if (image?.id === id) image.subjectTrim = r.trim; })
+      .catch((e) => { p.cutout = false; act(() => Promise.reject(e)); })
+      .finally(() => (cutting = false));
+  });
+
   // ---- generation (debounced: any change to the parameters regenerates)
   let timer;
   $effect(() => {
@@ -822,6 +835,8 @@
     <div class="row wrap">
       <label class="small"><input type="checkbox" bind:checked={p.contrast} /> Boost contrast</label>
       <label class="small"><input type="checkbox" bind:checked={p.invert} /> Invert</label>
+      <label class="small" title="find what the photo is of and leave everything else out (the background becomes blank paper)">
+        <input type="checkbox" bind:checked={p.cutout} disabled={cutting} /> Cut out the subject</label>
       {#if colourPens}
         <label class="small" title="pens that draw a colour of the picture: find those colours by the pens' own colours"><input type="checkbox" bind:checked={p.match_pens} /> Match colours to the pens' colours</label>
       {/if}
@@ -984,6 +999,13 @@
             </select>
           {/if}
         </div>
+        {#if ink.source !== "vector" && ink.mode === "oneline"}
+          <p class="muted small">The whole picture as one line that never lifts off the paper: it winds tightly where
+            it's dark and loosely where it's light. Works best on a photo with one clear subject (try Cut out the subject).</p>
+        {:else if ink.source !== "vector" && ink.mode === "oneline_lifts"}
+          <p class="muted small">Like One line, but the pen lifts instead of drawing a long line across blank paper, so
+            separate parts (a player and the ball) are each one line of their own.</p>
+        {/if}
         {#if ink.source !== "vector" && ink.mode === "centreline"}
           <p class="muted small">One line down the middle of every stroke, the way it was written: nothing is filled in
             or outlined. Choose a pen about as wide as the writing (nib plus bleed){#if st?.strokeMm}: <strong>its strokes are about
@@ -1088,6 +1110,7 @@
 
 {#if image || gcodeEdit}
   <section>
+    {#if cutting}<p class="muted">Cutting out the subject… (the first time, the hub downloads its 176 MB model)</p>{/if}
     {#if busy}<p class="muted">Generating…</p>
     {:else if ui.preview}
       <p class="muted small">
