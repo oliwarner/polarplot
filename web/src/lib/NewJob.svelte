@@ -82,7 +82,12 @@
     own.picks ??= [];
     own.tol ??= 25;
     own.skip_picked ??= true;
-    return own;
+    return migrateInk(own);
+  }
+  // "colours I pick" is now part of "the parts in its colour": the same pen, with colours picked
+  function migrateInk(ink) {
+    if (ink.source !== "pick") return ink;
+    return { ...ink, source: "match", color: ink.color ?? ink.picks?.[0] ?? null };
   }
   let job = $state(untrack(() => editJob)); // the saved job this is (null until a new one is first saved)
   let image = $state(null); // {id, w, h, name}
@@ -245,6 +250,7 @@
       setPreview(ui.preview, ui.previewKey, st.offset, st.paper);
     } else {
       p = { ...DEFAULTS, ...st.p };
+      if (p.inks) p.inks = p.inks.map(migrateInk);
       image = st.image;
       ui.jobId = null;
       setPreview(null, "", st.offset, st.paper);
@@ -596,7 +602,7 @@
   // ---- pens
   const palette = $derived(gen?.palette ?? []);
   const inkColourOf = (ink) =>
-    ink.color ?? (ink.source === "pick" ? ink.picks?.[0] ?? DARK : ink.source === "vector" ? ink.picks?.[0] ?? DARK
+    ink.color ?? (ink.source === "pick" || ink.source === "match" ? ink.picks?.[0] ?? DARK : ink.source === "vector" ? ink.picks?.[0] ?? DARK
       : ink.source === "all" ? DARK : palette[ink.source] ?? "#999999");
   const inkTitle = (ink, i) => ink.name?.trim() || `Pen ${i + 1}`;
   // the tabs: one per pen, in drawing order
@@ -660,7 +666,44 @@
     ink.source = v === "colour" ? 999 : v;
     syncColours();
   }
-  const hasPicks = $derived(p.inks?.some((i) => i.source === "pick" && i.picks?.length));
+  const hasPicks = $derived(p.inks?.some((i) => (i.source === "pick" || i.source === "match") && i.picks?.length));
+  const matchPens = $derived(p.inks?.filter((i) => i.source === "match" && !i.picks?.length).length ?? 0);
+  let showPicks = $state(false); // a "match" pen's fine-tuning: only some colours
+  $effect(() => {
+    void cur;
+    untrack(() => (showPicks = !!ink?.picks?.length));
+  });
+  // Pens for the picture's colours, from the pens you have: the picture's main colours, each given
+  // the nearest of your pens with a colour (else the colour itself, on the current kind of pen)
+  let setupN = $state(3);
+  const colourGap = (a, b) => {
+    const [x, y] = [rgb(a), rgb(b)];
+    const r = (x[0] + y[0]) / 2; // "redmean": a cheap distance that's closer to how colours look
+    return Math.sqrt((2 + r / 256) * (x[0] - y[0]) ** 2 + 4 * (x[1] - y[1]) ** 2 + (2 + (255 - r) / 256) * (x[2] - y[2]) ** 2);
+  };
+  function setupPens() {
+    const n = Math.max(1, Math.min(MAX_COLOURS, +setupN || 1));
+    const light = (h) => rgb(h).reduce((a, v, k) => a + v * [0.3, 0.59, 0.11][k], 0);
+    // the picture's n main colours, lightest first: lighter inks go down first
+    const colours = pickColours.map((c) => c.color).slice(0, n).sort((a, b) => light(b) - light(a));
+    if (!colours.length) return;
+    const owned = Object.entries(penTypes).filter(([, t]) => t.color);
+    const used = new Set();
+    const base = ink ?? null;
+    p.inks = colours.map((c) => {
+      const free = owned.filter(([k]) => !used.has(k));
+      const best = free.sort((a, b) => colourGap(a[1].color, c) - colourGap(b[1].color, c))[0];
+      const pen = { ...newInk("match", base), color: c };
+      if (best) {
+        used.add(best[0]);
+        setType(pen, best[0]);
+        pen.color = best[1].color;
+      }
+      return pen;
+    });
+    cur = 0;
+    syncColours();
+  }
   // colours picked by hand: from the picture's main colours, or by clicking on the picture
   function togglePick(hex) {
     hex = hex.toLowerCase();
@@ -1120,6 +1163,14 @@
 
     <section class="pens-ed">
       <h3>Pens</h3>
+      {#if image && pickColours.length > 1}
+        <div class="row wrap setup">
+          <span class="small">Draw it in</span>
+          <input type="number" min="1" max={MAX_COLOURS} bind:value={setupN} aria-label="how many colours" />
+          <span class="small">colours, with my pens</span>
+          <button onclick={setupPens} title="one pen per main colour of the picture, each your pen nearest that colour (replaces the pens below)">Set up pens</button>
+        </div>
+      {/if}
       <div class="tabs" role="tablist" aria-label="Pens, in drawing order">
         {#each p.inks as k, i (k)}
           <button role="tab" aria-selected={i === cur} class:on={i === cur} class:dropat={dragOverAt === i && dragFrom !== i} onclick={() => (cur = i)}
@@ -1147,8 +1198,8 @@
             <label for="src">Draws</label>
             <select id="src" value={typeof ink.source === "number" ? "colour" : ink.source} onchange={(e) => setSource(e.target.value)}>
               <option value="all">the whole picture</option>
-              <option value="colour">a colour of the picture</option>
-              <option value="pick">colours I pick</option>
+              <option value="match">the parts in its colour</option>
+              {#if typeof ink.source === "number"}<option value="colour">a colour of the picture (older jobs)</option>{/if}
               {#if image?.vector}<option value="vector">the {docKind}'s own lines</option>{/if}
             </select>
           </div>
@@ -1193,7 +1244,14 @@
             {#if ink.infill}<p class="muted small">Filled shapes are filled in inside the outline, finely, a shape at a time
               ({ink.infill.pct ?? 100}% of solid{ink.infill.pattern === "grid" ? ": half the rows each way" : ""}).
               {(ink.infill.pct ?? 100) >= 100 ? "Solid: anything the pattern leaves bare (a narrow tip, a corner) gets a line through it too, even if that spills a hair over the edge." : "Lighter than solid: just the pattern, inside the outline."}</p>{/if}
-          {:else if ink.source === "pick"}
+          {:else if ink.source === "match"}
+            <p class="muted small"><span class="sw" style="background:{inkColourOf(ink)}"></span>The parts of the picture
+              closest to this pen's colour (the colour box above).{#if matchPens > 1}{" "}The {matchPens} pens set to this share the
+              picture out between them, each taking what's nearest its colour.{/if}</p>
+            <label class="small"><input type="checkbox" checked={showPicks}
+              onchange={(e) => { showPicks = e.target.checked; if (!showPicks) ink.picks = []; }} /> Only certain colours (pick them)</label>
+          {/if}
+          {#if ink.source === "pick" || (ink.source === "match" && showPicks)}
             <div class="pick">
               <div class="chosen">
                 {#each ink.picks as h (h)}
@@ -1681,6 +1739,9 @@
     padding: 2px 6px;
     font-size: 12px;
     font-family: ui-monospace, monospace;
+  }
+  .setup input {
+    width: 3.5em;
   }
   .palette {
     display: flex;

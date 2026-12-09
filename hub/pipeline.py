@@ -607,6 +607,21 @@ def resolve_inks(p):
     if not inks:
         inks = [{"source": "all", "_i": 0}] if colors == 1 else [{"source": k, "_i": k} for k in range(colors)]
     out = []
+    # "match": the pen draws the parts of the picture nearest its own colour, among all the pens
+    # doing so. One that has colours picked by hand draws just those (as "pick" does). The rest become
+    # colour inks 0..n-1, with the picture split by their colours (see generate()).
+    if any(i.get("source") == "match" for i in inks):
+        k = 0
+        for ink in inks:
+            src = ink.get("source")
+            if src == "match" and any(isinstance(h, str) and len(h.lstrip("#")) == 6 for h in (ink.get("picks") or [])):
+                ink["source"] = "pick"
+                ink["color"] = ink.get("color") or ink["picks"][0]
+            elif src == "match" or isinstance(src, int) or (isinstance(src, str) and src.isdigit()):
+                ink["source"], ink["_match"] = k, True
+                ink["color"] = ink.get("color") or INK_DARK
+                k += 1
+        colors = max(1, min(MAX_COLOURS, k))
     for ink in inks:
         src = ink.get("source", "all")
         if src == "vector":                  # a PDF page's own lines (picks, if any: only those colours)
@@ -784,9 +799,10 @@ def generate(image_path, params, center_mm):
     if any(isinstance(i["source"], int) for i in inks):     # pens that draw a colour of the picture
         colour_inks = sorted((i for i in inks if isinstance(i["source"], int)), key=lambda i: i["source"])
         chosen = [i.get("color") for i in colour_inks]
-        match = bool(p.get("match_pens")) and len(chosen) == colors and all(chosen)
-        import os
-        key = (str(image_path), os.path.getmtime(image_path), rot, bool(p.get("trim")))
+        match = (bool(p.get("match_pens")) or any(i.get("_match") for i in colour_inks)) and len(chosen) == colors and all(chosen)
+        # everything done to the picture so far: the cut-out and the crop change it too
+        key = (str(image_path), os.path.getmtime(image_path), rot, bool(p.get("trim")), bool(p.get("cutout")),
+               repr(p.get("crop")))
         palette, layers = separate_cached(key, img, colors, chosen if match else None)
     picked, claimed = {}, None                      # ink -> its grey map; everything picked by any pen
     fines = {}                                      # ink -> its areas worked out finely (a PDF's fills), for colouring in
@@ -836,6 +852,10 @@ def generate(image_path, params, center_mm):
         if src_pdf and not p.get("stretch"):
             # the shapes themselves, as clipped (seen=False): the pen's outline round them is their edge
             fines[ink["_i"]] = FineFills(src_pdf[0], src_pdf[1], vec, (w0, h0), idx, list(steps), seen=False)
+    if claimed is not None and layers and any(i.get("_match") for i in inks):
+        # pens matched by colour leave out what other pens picked by hand, as whole-picture pens do
+        gone = cv2.dilate(claimed.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        layers = [np.where(gone, 255, g).astype(np.uint8) for g in layers]
     gray_img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
     whole = ig.prepare_gray(gray_img, bool(p["contrast"]), bool(p["invert"]))
     # handwriting traces strokes, not tones: a contrast boost works on tiles and, on a mostly blank
