@@ -35,7 +35,7 @@ Leave `--micropython` out if the board already runs MicroPython. The setup goes 
 3. **Motors.** If you say yes, the servo wiggles, then each motor turns a quarter turn out and back, slowly, at 250 mA (the plotter draws at 600 mA). It says what to change in `agent.py` if a motor is the wrong one or turns the wrong way.
 4. **Wi-Fi and the link to the hub.** Asks for your Wi-Fi name and password and writes `wifi_secrets.py` (gitignored, readable only by you). The board joins the network, sends this computer a packet on the hub's announcement port and takes a connection from it on the plotter's port ([`linktest.py`](linktest.py)), so a firewall or a router that keeps Wi-Fi devices apart shows up now, not later. `HUB` is set to this computer.
 5. **Update key.** Makes `fw_key.py` if the hub hasn't yet, copies it to the board over USB, and checks the board's copy matches. The key only ever travels over the cable, and isn't shown.
-6. **Install.** Copies the firmware across, restarts the board and shows its output until it says it's ready on Wi-Fi. From here the motors hold at full current.
+6. **Install.** Copies the firmware across, restarts the board and shows its output until it says it's ready on Wi-Fi. From here the motors hold at full current. It also sets up the pen servo on GPIO 9 (`--servo-gpio` for another), centred, for you to tune in the hub's Control tab.
 7. **Hub.** If the hub is running, points it at the plotter and waits for it to connect.
 
 Then unplug the USB cable, switch the 12 V supply off, put the buck's wire back on the 5V pin, and switch on. The plotter starts by itself and announces itself to the hub. From now on, update its firmware from the hub.
@@ -72,7 +72,7 @@ If you'd rather not use the setup script, you need [`esptool`](https://github.co
    mpremote repl          # then press Ctrl-D to restart it; Ctrl-] leaves
    ```
 
-   As it starts, it prints its address (`READY: G-code server on 192.168.1.50 port 2323 …`). With `HUB` set, it announces itself and the hub picks it up. Otherwise, put its address in the hub's Settings tab.
+   As it starts, it prints its address (`READY: G-code server on 192.168.1.50 port 2323 …`). Set up the pen servo by sending `SERVO 9 1500 1500` (`nc <address> 2323`), then tune it in the hub's Control tab. With `HUB` set, it announces itself and the hub picks it up. Otherwise, put its address in the hub's Settings tab.
 
 5. **Unplug the USB cable, then put the buck's wire back on the 5V pin** with the supply off, and switch on.
 

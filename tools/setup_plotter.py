@@ -229,6 +229,25 @@ def watch_start(port, timeout=90):
     return None
 
 
+def servo_setup(ip, gpio):
+    """A fresh board has no pen lift set up, and the hub's Control tab only tunes one that exists. Start
+    it centred, with up = down, so nothing slams; tune the real up and down in Control."""
+    try:
+        with socket.create_connection((ip, 2323), timeout=5) as c:
+            f = c.makefile("rw", newline="\n")
+            f.write("SERVO\n")
+            f.flush()
+            if f.readline().strip() != "ok no servo":
+                return
+            f.write(f"SERVO {gpio} 1500 1500\n")
+            f.flush()
+            ok = f.readline().startswith("ok")
+    except OSError:
+        ok = False
+    print(f"    pen lift: servo on GPIO {gpio}, centred; tune it in the hub's Control tab" if ok
+          else "    couldn't set up the pen lift: send SERVO 9 1500 1500 to the plotter later")
+
+
 def hub_api(url, path, data=None, method=None):
     req = urllib.request.Request(url + path, method=method,
                                  data=json.dumps(data).encode() if data is not None else None,
@@ -245,6 +264,7 @@ def main():
     ap.add_argument("--no-motors", action="store_true", help="don't turn the motors")
     ap.add_argument("--hub-ip", help="the hub computer's address, if the hub won't run on this computer")
     ap.add_argument("--hub", default="http://localhost:8080", help="the running hub, to point at the plotter")
+    ap.add_argument("--servo-gpio", type=int, default=9, help="the pen servo's GPIO (default 9)")
     ap.add_argument("--yes", "-y", action="store_true", help="take the defaults; don't ask")
     a = ap.parse_args()
 
@@ -335,6 +355,7 @@ def main():
         fail("It didn't say it was ready within 90 s (its output is above).")
     ip, fw = ready
     print(f"    ready at {ip}, firmware {fw}")
+    servo_setup(ip, a.servo_gpio)
 
     step(7, "Hub")
     try:

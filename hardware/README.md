@@ -130,9 +130,9 @@ A small open-topped cup fixed to the board, for the gondola to sit in when it is
 
 ## Pen lift
 
-Mount the servo on the gondola so its horn lifts the pen off the paper. Then find its positions from the hub's Control tab, without guessing:
+Mount the servo on the gondola so its horn lifts the pen off the paper. The setup over USB turns the pen lift on, centred (or send `SERVO 9 1500 1500` to the plotter yourself). Then find its positions in the hub's **Control** tab, under **Tune the up and down positions**:
 
-1. `SERVOTEST 1500` puts the servo at a pulse width (500–2500 µs). Try values until the pen is just clear of the paper, then until it presses lightly.
-2. `SERVO 9 <up_us> <down_us>` saves them (this build: `SERVO 9 1900 2250`).
+1. Nudge it toward the board until the nib touches and the gondola sits flat against the paper, then **Save as down**.
+2. Nudge it back until the pen just clears the paper, then **Save as up**.
 
 Keep the servo inside its travel. If it buzzes at one end, it's against its stop.
