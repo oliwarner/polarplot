@@ -19,6 +19,9 @@ firmware/fw_key.py
 # bytecode made by mpy-cross, and state files copied off a board (mpremote cp :agent.json .)
 *.mpy
 firmware/*.json
+!firmware/micropython.json
+# MicroPython for a .deb build (packaging/build-deb.sh puts it in /opt/polarplot, not here)
+firmware/micropython/
 firmware/*.bak
 firmware/*.new
 

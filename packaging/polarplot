@@ -1,0 +1,40 @@
+#!/bin/sh
+# polarplot: the command the .deb installs (/usr/bin/polarplot). Everything lives in /opt/polarplot,
+# with its own Python; your settings, jobs and the plotter's keys in ~/.config and ~/.local/share/polarplot.
+set -e
+P=/opt/polarplot
+PY="$P/venv/bin/python"
+export PYTHONPATH="$P"
+
+case "${1:-}" in
+  hub)
+    shift; cd "$P"; exec "$PY" -m hub "$@" ;;
+  setup)
+    shift; exec "$PY" "$P/tools/setup_plotter.py" "$@" ;;
+  service)
+    systemctl --user daemon-reload
+    systemctl --user enable --now polarplot-hub
+    if ! loginctl enable-linger "$USER" 2>/dev/null; then
+      echo "note: run 'sudo loginctl enable-linger $USER' so the hub starts at boot without you logging in"
+    fi
+    echo "Polar Plot hub running: http://localhost:8080/  (log: journalctl --user -u polarplot-hub -f)" ;;
+  key)
+    shift; cd "$P"; exec "$PY" -m hub.firmware "$@" ;;
+  calibrate)
+    shift; exec "$PY" "$P/tools/calibrate.py" "$@" ;;
+  version|--version)
+    cat "$P/VERSION" ;;
+  *)
+    cat <<USAGE
+Polar Plot $(cat "$P/VERSION" 2>/dev/null)
+
+  polarplot service      run the hub now and at every boot (a systemd user service), then open
+                         http://localhost:8080/
+  polarplot setup        set up a plotter plugged in over USB: puts MicroPython on a new ESP32-C3,
+                         checks the wiring and Wi-Fi, installs the firmware (--help for options)
+  polarplot hub          run the hub in this terminal instead of as a service
+  polarplot key          show where the plotter's firmware-update key is (rotate: change it)
+  polarplot calibrate    the calibration tools (--help)
+USAGE
+    [ -z "${1:-}" ] || exit 2 ;;
+esac

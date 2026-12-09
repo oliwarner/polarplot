@@ -1,0 +1,17 @@
+Package: polarplot
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Oli Warner <oli@thepcspy.com>
+Installed-Size: @SIZE@
+Depends: libc6 (>= 2.28), libgl1, libglib2.0-0t64 | libglib2.0-0
+Recommends: cups-ipp-utils, poppler-utils, avahi-daemon, librsvg2-bin
+Section: misc
+Priority: optional
+Homepage: https://github.com/oliwarner/polarplot
+Description: Polar Plot: hub and setup tools for a two-motor wall plotter
+ The hub runs the plotter: a web app on port 8080 for drawing jobs from
+ pictures, text and PDFs, a queue, a network printer, and over-the-air
+ firmware updates. "polarplot setup" puts MicroPython and the plotter's
+ firmware on a new ESP32-C3 over USB.
+ .
+ Brings its own Python, so it doesn't touch the system's.

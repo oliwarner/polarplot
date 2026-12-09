@@ -1,0 +1,14 @@
+[Unit]
+Description=Polar Plot hub: plotter spooler, queue, network printer and web client (http://localhost:8080/)
+After=network-online.target avahi-daemon.service
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/polarplot
+ExecStart=/usr/bin/polarplot hub
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

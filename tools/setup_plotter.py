@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """Set up a freshly wired plotter over USB, step by step. From the project folder:
 
-    uv run --group flash tools/setup_plotter.py [--micropython ESP32_GENERIC_C3-....bin]
+    uv run --group flash tools/setup_plotter.py        (or, installed from the .deb: polarplot setup)
 
 With the board on USB (the buck's wire off its 5V pin: see firmware/README.md) and the 12 V supply on:
 
-  1. MicroPython: checks the board runs it, or puts it on with esptool (--micropython FILE).
-  2. Drivers: both TMC2209s answer on the UART with no faults (firmware/bringup.py). Nothing moves.
-  3. Motors: if you say yes, each turns a quarter turn out and back, slowly, at 250 mA.
-  4. Wi-Fi: asks for your network and writes firmware/wifi_secrets.py (gitignored, only you can read
-     it). The board joins it over USB, sends a packet to this computer and takes a connection from it,
-     the two ways the hub and the plotter talk (firmware/linktest.py). HUB is set to this computer.
-  5. Update key: makes firmware/fw_key.py if the hub hasn't yet, copies it to the board over USB (it
-     never goes over the network or appears on screen) and checks the board has the same key.
-  6. Installs the firmware, restarts it and waits for it to say it's ready on Wi-Fi.
-  7. Hub: if a hub is running here, points it at the plotter and waits for it to connect.
+  1. Which board: lists the ESP32s on USB and, if there's more than one, asks which (never guesses).
+     Shows its chip and MAC address, refuses anything but an ESP32-C3, and asks before going on. Later
+     steps check the MAC again before writing anything, in case the board was swapped.
+  2. MicroPython: checks the board runs it, or (after asking, naming the board) erases it and puts on
+     the build named in firmware/micropython.json (the .deb carries it; a checkout downloads it once
+     and checks its SHA-256). --flash does that even when it runs MicroPython already.
+  3. Drivers: both TMC2209s answer on the UART with no faults (firmware/bringup.py). Nothing moves.
+  4. Motors: if you say yes, each turns a quarter turn out and back, slowly, at 250 mA.
+  5. Wi-Fi: asks for your network and writes wifi_secrets.py beside the update key (firmware/ in a
+     checkout, gitignored; ~/.local/share/polarplot/firmware/ when installed), readable only by you.
+     The board joins it over USB, sends a packet to this computer and takes a connection from it, the
+     two ways the hub and the plotter talk (firmware/linktest.py). HUB is set to this computer.
+  6. Update key: makes fw_key.py if the hub hasn't yet, copies it to the board over USB (it never goes
+     over the network or appears on screen) and checks the board has the same key.
+  7. Installs the firmware, restarts it and waits for it to say it's ready on Wi-Fi.
+  8. Hub: if a hub is running here, points it at the plotter and waits for it to connect.
 
 Run it again at any time: it keeps the board's saved settings (pen position, calibration, servo).
 Over-the-air updates from the hub take over once it's installed.
@@ -26,9 +32,11 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -37,7 +45,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FW = ROOT / "firmware"
 sys.path.insert(0, str(ROOT))
-from hub.firmware import KEY_FILE, ensure_key  # noqa: E402
+from hub.config import DATA_DIR  # noqa: E402
+from hub.firmware import KEY_FILE, ensure_key, key_dir  # noqa: E402
+
+# this computer's secrets for the plotter: firmware/ in a checkout, the data folder when installed
+SECRETS = key_dir(FW)
+MICROPYTHON = json.loads((FW / "micropython.json").read_text())
 
 INSTALL = ("agent.py", "server.py", "homing.py", "fwsafe.py", "boot.py", "main.py", "wifi_secrets.py", KEY_FILE)
 ANNOUNCE_PORT = 2324
@@ -76,7 +89,7 @@ class Board:
         firmware folder as its current directory, so it runs files from there without installing them."""
         cmd = [sys.executable, "-m", "mpremote", "connect", self.port]
         if mount:
-            cmd += ["mount", str(FW)]
+            cmd += ["mount", str(mount_dir())]
         p = subprocess.Popen(cmd + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         lines = []
         for line in p.stdout:
@@ -91,16 +104,121 @@ class Board:
     def exec(self, code, **kw):
         return self.mpremote("exec", code, **kw)
 
+    def running(self):
+        """(MicroPython version line, chip, MAC) from the board's MicroPython, or None if it isn't running it."""
+        out = self.exec("import sys, machine, binascii; print('MPY', sys.implementation.name, "
+                        "sys.implementation.version[:3], sys.platform); print('CHIP', sys.implementation._machine); "
+                        "print('MAC', binascii.hexlify(machine.unique_id(), ':').decode())", echo=False, check=False)
+        mpy = next((x[4:] for x in out if x.startswith("MPY micropython")), None)
+        if not mpy:
+            return None
+        chip = next((x[5:] for x in out if x.startswith("CHIP ")), "")
+        mac = next((x[4:].strip().lower() for x in out if x.startswith("MAC ")), None)
+        return mpy, ("ESP32-C3" if "ESP32C3" in chip.replace("-", "").upper() else chip), mac
 
-def find_port():
+    def check_same(self, mac):
+        """Stop if the board on the port isn't the one we started with (unplugged and another put in)."""
+        now = self.running()
+        if not now or now[2] != mac:
+            fail(f"The board on {self.port} isn't the one this started with (MAC {mac}, now "
+                 f"{now[2] if now else 'unknown'}). Nothing more was written. Run this again.")
+
+
+_staging = None
+
+
+def mount_dir():
+    """The folder the board sees through mpremote's mount: the firmware folder, with wifi_secrets.py
+    beside it. When the secrets are kept elsewhere (an installed copy), a private copy of the two."""
+    global _staging
+    if SECRETS == FW:
+        return FW
+    if _staging is None:
+        _staging = Path(tempfile.mkdtemp(prefix="polarplot-setup-"))      # mode 700
+    for f in FW.glob("*.py"):
+        shutil.copy(f, _staging / f.name)
+    for f in ("wifi_secrets.py", KEY_FILE):
+        if (SECRETS / f).exists():
+            shutil.copy(SECRETS / f, _staging / f)
+    return _staging
+
+
+def micropython_image():
+    """The MicroPython build to flash: the one the .deb carries, or a copy downloaded once (and checked)."""
+    import hashlib
+    name, want = MICROPYTHON["file"], MICROPYTHON["sha256"]
+    for path in (FW / "micropython" / name, DATA_DIR / "micropython" / name):
+        if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == want:
+            return path
+    print(f"    downloading {MICROPYTHON['url']}")
+    try:
+        with urllib.request.urlopen(MICROPYTHON["url"], timeout=60) as r:
+            data = r.read()
+    except OSError as e:
+        fail(f"Couldn't download MicroPython ({e}). Download it yourself and run this again with\n"
+             f"--micropython FILE.bin")
+    if hashlib.sha256(data).hexdigest() != want:
+        fail("The MicroPython download doesn't match its checksum. Try again.")
+    path = DATA_DIR / "micropython" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
+def describe(p):
+    """A serial port as a person can tell it apart: device, what USB says it is, its serial number."""
+    bits = [f"USB {p.vid:04x}:{p.pid:04x}"]
+    if p.serial_number:
+        bits.append(f"serial {p.serial_number}")
+    if p.location:
+        bits.append(f"socket {p.location}")
+    return f"{p.device}  {p.product or p.description or 'unknown device'}  ({', '.join(bits)})"
+
+
+def find_port(given=None, yes=False):
+    """The board's serial port. With more than one ESP32-like device plugged in, never a guess: it lists
+    them and asks which (or, with --yes, stops)."""
     from serial.tools import list_ports
     ports = [p for p in list_ports.comports() if p.vid in USB_SERIAL]
-    ports.sort(key=lambda p: p.vid != ESPRESSIF_USB)
-    if not ports:
+    ports.sort(key=lambda p: (p.vid != ESPRESSIF_USB, p.device))
+    if given:
+        port = given
+        known = next((p for p in list_ports.comports() if p.device == given), None)
+        if not known:
+            fail(f"There's no serial port {given}. Plugged in: " + (", ".join(p.device for p in ports) or "none"))
+        print("    " + describe(known))
+    elif not ports:
         fail("No ESP32 found on USB. Plug it in (a data cable, not a charge-only one), or give --port.")
-    if len(ports) > 1 and ports[0].vid == ports[1].vid:
-        fail("More than one possible board: give --port (one of %s)." % ", ".join(p.device for p in ports))
-    return ports[0].device
+    elif len(ports) == 1:
+        port = ports[0].device
+        print("    " + describe(ports[0]))
+    else:
+        print("    More than one board is plugged in:")
+        for i, p in enumerate(ports, 1):
+            print(f"      {i}. {describe(p)}")
+        if yes:
+            fail("Say which with --port, or unplug the others.")
+        pick = input(f"    Which one is the plotter's? [1-{len(ports)}]: ").strip()
+        if not pick.isdigit() or not 1 <= int(pick) <= len(ports):
+            fail("No board chosen.")
+        port = ports[int(pick) - 1].device
+    if not os.access(port, os.R_OK | os.W_OK):
+        fail(f"{port} is there but you aren't allowed to use it. Add yourself to its group, then log out and\n"
+             f"back in:   sudo usermod -aG dialout $USER")
+    return port
+
+
+def esptool_identity(port):
+    """(chip, MAC) as the ESP32's ROM bootloader reports them (esptool read-mac). Resets the board."""
+    r = subprocess.run([sys.executable, "-m", "esptool", "--port", port, "read-mac"],
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    chip = re.search(r"(?:Chip type:|Chip is)\s*(ESP32[-\w]*)", r.stdout)
+    mac = re.search(r"\bMAC:\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})", r.stdout)
+    if r.returncode or not (chip and mac):
+        print("\n".join("    " + x for x in r.stdout.strip().splitlines()[-8:]))
+        fail("esptool couldn't talk to the board. Hold its BOOT button while you plug it in, then run this again.")
+    time.sleep(2)                                   # it restarts after; let its USB port come back
+    return chip.group(1).upper(), mac.group(1).lower()
 
 
 def flash_micropython(port, image):
@@ -114,7 +232,7 @@ def read_secrets():
     """The settings in an existing wifi_secrets.py, read as data (never run)."""
     out = {}
     try:
-        for node in ast.parse((FW / "wifi_secrets.py").read_text()).body:
+        for node in ast.parse((SECRETS / "wifi_secrets.py").read_text()).body:
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
                 out[node.targets[0].id] = node.value.value
     except (OSError, SyntaxError, AttributeError):
@@ -123,7 +241,8 @@ def read_secrets():
 
 
 def write_secrets(s):
-    path = FW / "wifi_secrets.py"
+    SECRETS.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = SECRETS / "wifi_secrets.py"
     text = ("# wifi_secrets.py - your Wi-Fi details, written by tools/setup_plotter.py. Never commit it.\n"
             + "".join(f"{k} = {s[k]!r}\n" for k in ("SSID", "PASSWORD", "HOSTNAME", "HUB")))
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -261,6 +380,8 @@ def main():
     ap.add_argument("--port", help="the board's serial port (found by itself if there's one board)")
     ap.add_argument("--micropython", type=Path, metavar="FILE.bin",
                     help="flash this MicroPython build first (erases the board)")
+    ap.add_argument("--flash", action="store_true",
+                    help=f"erase the board and flash MicroPython {MICROPYTHON['version']} even if it runs MicroPython")
     ap.add_argument("--no-motors", action="store_true", help="don't turn the motors")
     ap.add_argument("--hub-ip", help="the hub computer's address, if the hub won't run on this computer")
     ap.add_argument("--hub", default="http://localhost:8080", help="the running hub, to point at the plotter")
@@ -268,29 +389,43 @@ def main():
     ap.add_argument("--yes", "-y", action="store_true", help="take the defaults; don't ask")
     a = ap.parse_args()
 
-    port = a.port or find_port()
+    step(1, "Which board")
+    port = find_port(a.port, a.yes)
     board = Board(port)
-    print(f"Board on {port}.")
+    mp = board.running()
+    chip, mac = (mp[1], mp[2]) if mp and mp[2] else esptool_identity(port)
+    print(f"    {chip}, MAC {mac}, " + (f"running MicroPython {mp[0]}" if mp else "not running MicroPython"))
+    if chip != "ESP32-C3":
+        fail(f"This is an {chip}. Polar Plot's firmware is for the ESP32-C3 only: is it the right board?")
+    if not confirm("Set up this board as the plotter?", a.yes):
+        sys.exit(0)
 
-    step(1, "MicroPython")
-    if a.micropython:
-        if not confirm(f"Erase the board and flash {a.micropython.name}?", a.yes):
+    step(2, "MicroPython")
+    if not mp or a.micropython or a.flash:
+        image = a.micropython
+        if not mp:
+            print("    The board isn't running MicroPython (a new board, or another firmware).")
+        if mp:                                   # the ROM's own word on which chip is about to be erased
+            chip, rom_mac = esptool_identity(port)
+            if rom_mac != mac or chip != "ESP32-C3":
+                fail(f"The bootloader reports a different board ({chip}, MAC {rom_mac}). Nothing was erased.")
+        if not confirm(f"Erase the {chip} with MAC {mac} and flash MicroPython "
+                       f"{image.name if image else MICROPYTHON['version']}?", a.yes):
             sys.exit(0)
-        flash_micropython(port, a.micropython)
-    out = board.exec("import sys; print('MPY', sys.implementation.name, sys.implementation.version[:3], sys.platform)",
-                     echo=False, check=False)
-    m = next((x for x in out if x.startswith("MPY micropython")), None)
-    if not m:
-        fail("The board isn't running MicroPython. Download the ESP32-C3 build from\n"
-             "https://micropython.org/download/ESP32_GENERIC_C3/ and run this again with --micropython FILE.bin")
-    print("   ", m[4:])
+        flash_micropython(port, image or micropython_image())
+        mp = board.running()
+        if not mp:
+            fail("The board still isn't running MicroPython. Unplug it, plug it in again and run this again.")
+        if mp[2] != mac:
+            fail(f"The board that came back has MAC {mp[2]}, not {mac}. Was another one plugged in? Stopping.")
+    print("    MicroPython", mp[0])
 
-    step(2, "Drivers (nothing moves)")
+    step(3, "Drivers (nothing moves)")
     out = board.exec("import bringup; bringup.run(False)", mount=True)
     if "BRINGUP: drivers ok" not in out:
         fail("Fix the drivers first (above), then run this again.")
 
-    step(3, "Motors: a quarter turn each, slowly, at low current")
+    step(4, "Motors: a quarter turn each, slowly, at low current")
     if a.no_motors:
         print("    skipped (--no-motors)")
     elif confirm("Belts off the pulleys (or the gondola resting on something)? Turn each motor now?", a.yes):
@@ -299,7 +434,7 @@ def main():
                        "run this again.) Carry on?", a.yes):
             sys.exit(0)
 
-    step(4, "Wi-Fi, and the link to the hub")
+    step(5, "Wi-Fi, and the link to the hub")
     old = read_secrets()
     s = dict(old)
     s["SSID"] = ask("Wi-Fi network name (2.4 GHz)", old.get("SSID") or None, a.yes and bool(old.get("SSID")))
@@ -329,10 +464,11 @@ def main():
         fail("This computer can't connect to the plotter. Are they on the same network? Some routers keep\n"
              "Wi-Fi devices apart (\"client isolation\" or a guest network): turn that off for the plotter.")
 
-    step(5, "Firmware-update key (over USB only)")
+    step(6, "Firmware-update key (over USB only)")
+    board.check_same(mac)
     key = ensure_key(FW)
-    print(f"    {FW / KEY_FILE} (only your user can read it)")
-    board.mpremote("cp", str(FW / KEY_FILE), ":" + KEY_FILE, echo=False)
+    print(f"    {SECRETS / KEY_FILE} (only your user can read it)")
+    board.mpremote("cp", str(SECRETS / KEY_FILE), ":" + KEY_FILE, echo=False)
     import hashlib
     want = hashlib.sha256(key.encode()).hexdigest()[:16]
     out = board.exec("import fw_key, hashlib, binascii; "
@@ -342,13 +478,15 @@ def main():
         fail("The key on the board doesn't match. Run this again.")
     print("    copied, and the board's key matches this computer's")
 
-    step(6, "Install the firmware and start it")
+    step(7, "Install the firmware and start it")
+    board.check_same(mac)
     print("    " + ", ".join(INSTALL))
     # a fresh install: drop precompiled copies and any half-finished over-the-air update, keep saved settings
     board.exec("import os\nfor f in os.listdir():\n"
                "    if f.endswith(('.mpy', '.bak', '.new')) or f == 'fw_pending.json':\n        os.remove(f)",
                echo=False)
-    board.mpremote("cp", *[str(FW / f) for f in INSTALL], ":", echo=False)
+    board.mpremote("cp", *[str((SECRETS if f in ("wifi_secrets.py", KEY_FILE) else FW) / f) for f in INSTALL],
+                   ":", echo=False)
     print("    Starting it. The motors switch on and hold at full current from here on.")
     ready = watch_start(port)
     if not ready:
@@ -357,7 +495,7 @@ def main():
     print(f"    ready at {ip}, firmware {fw}")
     servo_setup(ip, a.servo_gpio)
 
-    step(7, "Hub")
+    step(8, "Hub")
     try:
         st = hub_api(a.hub, "/api/state")
     except OSError:
@@ -384,3 +522,6 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print()
         sys.exit(130)
+    finally:
+        if _staging is not None:
+            shutil.rmtree(_staging, ignore_errors=True)

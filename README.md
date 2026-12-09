@@ -82,6 +82,15 @@ You'll need the plotter itself (see **[the hardware guide](hardware/README.md)**
 
 ### 1. Install the hub
 
+On Debian, Ubuntu or Raspberry Pi OS (64-bit), download `polarplot_<version>_amd64.deb` (`_arm64` for a Raspberry Pi) from [the latest release](https://github.com/oliwarner/polarplot/releases/latest), then:
+
+```sh
+sudo apt install ./polarplot_*.deb       # brings its own Python: nothing else to install
+polarplot service                        # runs the hub now and from boot: http://localhost:8080/
+```
+
+Or from a checkout, to follow `main` or change the code:
+
 ```sh
 git clone https://github.com/oliwarner/polarplot.git
 cd polarplot
@@ -90,17 +99,18 @@ uv run python -m hub                     # try it: http://localhost:8080/
 ./systemd/install.sh                     # then keep it running, from boot
 ```
 
-On its first run the hub makes the plotter's **firmware-update key**, `firmware/fw_key.py`: random, unique to your copy, and gitignored. **[docs/hub-setup.md](docs/hub-setup.md)** has the rest: optional packages (for the network printer, PDFs and SVGs), the ports to open, where things are kept, and updating.
+On its first run the hub makes the plotter's **firmware-update key**, `fw_key.py`: random and unique to your hub (in `firmware/` in a checkout, gitignored; in `~/.local/share/polarplot/firmware/` when installed from the .deb). **[docs/hub-setup.md](docs/hub-setup.md)** has the rest: optional packages (for the network printer, PDFs and SVGs), the ports to open, where things are kept, and updating.
 
 ### 2. Set up the plotter
 
-With the board on USB, from the project folder:
+With the board on USB:
 
 ```sh
-uv run --group flash tools/setup_plotter.py --micropython ESP32_GENERIC_C3-*.bin
+polarplot setup                                      # installed from the .deb
+uv run --group flash tools/setup_plotter.py          # or, from a checkout
 ```
 
-It flashes MicroPython, checks the motor drivers, gently turns each motor, sets up Wi-Fi and checks the plotter and the hub can reach each other, copies the update key over USB, installs the firmware and connects the hub. Read **[firmware/README.md](firmware/README.md#first-install-usb)** first: it says what to unplug while on USB. Later updates go over Wi-Fi from the hub.
+It finds the board (and asks which, if more than one is plugged in), shows its chip and MAC address before touching it, puts MicroPython on a new ESP32-C3, checks the motor drivers, gently turns each motor, sets up Wi-Fi and checks the plotter and the hub can reach each other, copies the update key over USB, installs the firmware and connects the hub. Read **[firmware/README.md](firmware/README.md#first-install-usb)** first: it says what to unplug while on USB. Later updates go over Wi-Fi from the hub.
 
 ### 3. Point it at the plotter
 
@@ -152,7 +162,7 @@ The whole API is described at `http://<hub>:8080/docs`.
 
 Polar Plot is built for a home network. **The hub has no login**: anyone who can reach port 8080 can queue jobs, move the plotter and read its settings. Don't expose it to the internet; put it behind a VPN or an authenticating reverse proxy if you need remote access.
 
-The plotter only accepts new firmware carrying its update key, and refuses updates entirely if it has none. The key is made randomly for each copy of the project on the hub's first run, kept in `firmware/fw_key.py` (gitignored, readable only by you), and copied to the board over USB at first install. The hub never sends it to browsers. To change it, see [firmware/README.md](firmware/README.md#updates-over-wi-fi).
+The plotter only accepts new firmware carrying its update key, and refuses updates entirely if it has none. The key is made randomly for each copy of the project on the hub's first run, kept in `fw_key.py` (in `firmware/` in a checkout, gitignored; in `~/.local/share/polarplot/firmware/` from the .deb; readable only by you), and copied to the board over USB at first install. The hub never sends it to browsers. To change it, see [firmware/README.md](firmware/README.md#updates-over-wi-fi).
 
 ## Project layout
 

@@ -1,0 +1,108 @@
+# Builds the .deb for amd64 and arm64 (Raspberry Pi 4/5, 64-bit OS), installs each on clean Debian and
+# Ubuntu containers to check the hub starts, and, for a v* tag, publishes them to a GitHub Release.
+#
+# To release: set the version in pyproject.toml, commit, then  git tag v0.1.0 && git push origin v0.1.0
+name: Packages
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "firmware/micropython.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    name: Build .deb (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - name: Version
+        id: version
+        run: |
+          project=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=${GITHUB_REF_NAME#v}
+            if [ "$tag" != "$project" ]; then
+              echo "::error::tag $GITHUB_REF_NAME doesn't match pyproject.toml's version $project"
+              exit 1
+            fi
+            version=$tag
+          else
+            # a test build: sorts before the release it leads up to
+            version="$project~git$(date -u +%Y%m%d).$(git rev-parse --short HEAD)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: sudo env "PATH=$PATH" packaging/build-deb.sh "${{ steps.version.outputs.version }}" dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  smoke:
+    name: Install on ${{ matrix.image }} (${{ matrix.arch }})
+    needs: deb
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04, image: "debian:12" }
+          - { arch: amd64, runner: ubuntu-24.04, image: "debian:13" }
+          - { arch: amd64, runner: ubuntu-24.04, image: "ubuntu:22.04" }
+          - { arch: amd64, runner: ubuntu-24.04, image: "ubuntu:24.04" }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: "debian:12" }
+          - { arch: arm64, runner: ubuntu-24.04-arm, image: "ubuntu:24.04" }
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: deb-${{ matrix.arch }}
+          path: dist
+      - run: sh packaging/smoke-test.sh dist/*.deb
+
+  release:
+    name: Publish the release
+    if: github.ref_type == 'tag'
+    needs: [deb, smoke]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: deb-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum *.deb > SHA256SUMS && cat SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes --title "Polar Plot ${GITHUB_REF_NAME#v}"
+          fi
