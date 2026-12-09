@@ -11,6 +11,7 @@ Modes
   both    : contours + hatching
   centreline : handwriting / line art: one line down the middle of each dark stroke
   oneline    : the whole picture as one unbroken line that never lifts ("TSP art")
+  oneline_lifts : the same, but the pen lifts rather than draw a long line across blank paper
 
 Coordinates in the output are millimetres, origin at the TOP-LEFT of the drawing
 area, X to the right, Y DOWN (same as the image). The firmware adds the offset
@@ -1396,10 +1397,31 @@ def _catmull(p, step):
     return np.vstack(out)
 
 
-def oneline_paths(gray, spacing_px, blur, step_px, max_points=ONELINE_MAX_POINTS, smooth=True):
+def _blank_jumps(p, dark, spacing_px):
+    """Indices i where the link p[i] -> p[i+1] is a long jump over blank paper: much longer than the
+    spacing, and mostly over the near-white where no points go. Those are where a line drawn in one
+    go has to cross nothing to reach a separate part (a footballer and his ball)."""
+    h, w = dark.shape
+    d = np.diff(p, axis=0)
+    L = np.hypot(d[:, 0], d[:, 1])
+    out = []
+    for i in np.flatnonzero(L > 6 * spacing_px):
+        k = int(L[i]) + 1
+        t = np.linspace(0, 1, k)[:, None]
+        q = p[i] + t * d[i]
+        xs = np.clip(q[:, 0].astype(int), 0, w - 1)
+        ys = np.clip(q[:, 1].astype(int), 0, h - 1)
+        if np.mean(dark[ys, xs] < 0.06) > 0.5:
+            out.append(int(i))
+    return out
+
+
+def oneline_paths(gray, spacing_px, blur, step_px, max_points=ONELINE_MAX_POINTS, smooth=True, lifts=False):
     """The picture as ONE continuous line ("TSP art"): points packed densely where it's dark, joined
     into a single short tour that doesn't cross itself, cut open at its longest link, started at the
-    left, and drawn as a smooth curve. -> [Nx2 path] in pixels (one path, or none)."""
+    left, and drawn as a smooth curve. -> [Nx2 path] in pixels (one path, or none).
+    lifts: the pen comes up for the long jumps over blank paper instead (see _blank_jumps), so
+    separate parts are each one line, with no stray line between them."""
     dark = _dark_map(gray, blur).astype(np.float64)
     h, w = dark.shape
     pts = _stipple(dark, spacing_px, max_points)
@@ -1415,7 +1437,11 @@ def oneline_paths(gray, spacing_px, blur, step_px, max_points=ONELINE_MAX_POINTS
     p = np.roll(p, -(k + 1), 0)
     if p[-1, 0] < p[0, 0]:
         p = p[::-1]
-    return [_catmull(p, step_px) if smooth else p]
+    pieces = [p]
+    if lifts:
+        cuts = _blank_jumps(p, dark, spacing_px)
+        pieces = [q for q in np.split(p, [i + 1 for i in cuts]) if len(q) >= 2]
+    return [_catmull(q, step_px) if smooth else q for q in pieces]
 
 
 # --------------------------------------------------------------------------- #
@@ -1463,11 +1489,11 @@ def build_paths(gray, width, height, mode="hatch", margin=0.0, pen=0.5, levels=4
     if mode == "centreline":
         paths += centreline_paths(gray, blur, simplify, min_len / s, threshold, measured)
         keep_all = True                          # already filtered (short marks of their own are kept)
-    if mode == "oneline":
+    if mode in ("oneline", "oneline_lifts"):
         # spacing: how far apart the points are where it's darkest (the line is about that far from itself)
         sp = spacing if spacing else max(0.5, pen * 1.3)
-        paths += oneline_paths(gray, sp / s, blur, step_px=0.5 / s)
-        keep_all = True                          # one path, already in order
+        paths += oneline_paths(gray, sp / s, blur, step_px=0.5 / s, lifts=mode == "oneline_lifts")
+        keep_all = True                          # already in order (one path, or a few along one tour)
     if mode == "fuzz":
         paths += fuzz_paths(gray, spacing_mm / s, amp_mm / s, pen_px, blur, one_way=one_way)
         in_order = True                          # already in row order; don't let a solver hop rows
@@ -1538,7 +1564,7 @@ def main():
     ap.add_argument("-o", "--out", default="out.gcode")
     ap.add_argument("--width", type=float, required=True, help="drawing area width, mm")
     ap.add_argument("--height", type=float, required=True, help="drawing area height, mm")
-    ap.add_argument("--mode", choices=["hatch", "contour", "both", "halftone", "fuzz", "radial", "centreline", "oneline"], default="hatch")
+    ap.add_argument("--mode", choices=["hatch", "contour", "both", "halftone", "fuzz", "radial", "centreline", "oneline", "oneline_lifts"], default="hatch")
     ap.add_argument("--margin", type=float, default=0, help="blank border inside the area, mm")
     ap.add_argument("--pen", type=float, default=0.5, help="pen line width, mm (sets hatch spacing)")
     ap.add_argument("--levels", type=int, default=4, help="contour levels")

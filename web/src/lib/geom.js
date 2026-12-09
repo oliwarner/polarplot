@@ -50,6 +50,7 @@ export const MODES = [
   ["radial", "Radial fuzz"],
   ["centreline", "Handwriting"],
   ["oneline", "One line"],
+  ["oneline_lifts", "One line with lifts"],
   ["neat", "Colour in: neat"],
   ["contour_fill", "Colour in: following the shape"],
   ["scrub", "Colour in: scrubbed"],

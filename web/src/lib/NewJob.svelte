@@ -83,13 +83,13 @@
 
   const uses = {
     layers: ["hatch", "both"], levels: ["contour", "both"], simplify: ["contour", "both", "centreline"],
-    spacing: ["hatch", "both", "halftone", "fuzz", "radial", "neat", "contour_fill", "scrub", "oneline"],
+    spacing: ["hatch", "both", "halftone", "fuzz", "radial", "neat", "contour_fill", "scrub", "oneline", "oneline_lifts"],
     min_len: ["hatch", "both", "contour", "fuzz", "radial", "centreline"],
     amplitude: ["fuzz", "radial"], anchor: ["radial"], threshold: ["centreline"], angle: ["hatch", "both", "halftone", "neat", "scrub"],
     edge: ["neat", "contour_fill", "scrub"], thin: ["neat", "contour_fill"], join: ["scrub"],
   };
   const show = (k) => !uses[k] || uses[k].includes(ink?.mode);
-  const spacingLabel = $derived(ink?.mode === "oneline" ? "Line spacing in the dark" : ink?.mode === "halftone" ? "Dot spacing" : ["fuzz", "radial", "neat", "scrub"].includes(ink?.mode) ? "Row spacing"
+  const spacingLabel = $derived(["oneline", "oneline_lifts"].includes(ink?.mode) ? "Line spacing in the dark" : ink?.mode === "halftone" ? "Dot spacing" : ["fuzz", "radial", "neat", "scrub"].includes(ink?.mode) ? "Row spacing"
     : ink?.mode === "contour_fill" ? "Ring spacing" : "Hatch spacing");
 
   // ---- set up: a new job starts on the default paper; an edited one loads everything it had
@@ -1002,6 +1002,9 @@
         {#if ink.source !== "vector" && ink.mode === "oneline"}
           <p class="muted small">The whole picture as one line that never lifts off the paper: it winds tightly where
             it's dark and loosely where it's light. Works best on a photo with one clear subject (try Cut out the subject).</p>
+        {:else if ink.source !== "vector" && ink.mode === "oneline_lifts"}
+          <p class="muted small">Like One line, but the pen lifts instead of drawing a long line across blank paper, so
+            separate parts (a player and the ball) are each one line of their own.</p>
         {/if}
         {#if ink.source !== "vector" && ink.mode === "centreline"}
           <p class="muted small">One line down the middle of every stroke, the way it was written: nothing is filled in
