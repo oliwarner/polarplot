@@ -15,6 +15,8 @@ import re
 import time
 from pathlib import Path
 
+from hub.config import migrate_speeds
+
 KEEP_DAYS = 7
 MAX_NEW = 10
 MAX_BYTES = 2_000_000
@@ -73,6 +75,10 @@ class Autosaves:
         if a is not None and self._stale(a, time.time()):
             p.unlink(missing_ok=True)
             return None
+        if a is not None and migrate_speeds(a.get("state")):     # made when speeds were mm/min
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(a))
+            tmp.replace(p)
         return a
 
     def put(self, key, body):

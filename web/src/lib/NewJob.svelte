@@ -41,8 +41,8 @@
   // An ink is one pen's pass, with its own style. Its lines come from the whole picture ("all"), one
   // of the picture's colours after splitting it (0..n-1), or colours picked by hand ("pick").
   // color null = the picture's colour; "" in a number = automatic.
-  // A pen's kind (type) gives its nib width and bleed; feed "" = the global drawing speed.
-  const STYLE = { type: "fineliner", width: 0.4, bleed: 0.05, feed: "", mode: "hatch", spacing: "", layers: 3, levels: 4,
+  // A pen's kind (type) gives its nib width and bleed; speed "" = the global drawing speed (mm/s).
+  const STYLE = { type: "fineliner", width: 0.4, bleed: 0.05, speed: "", mode: "hatch", spacing: "", layers: 3, levels: 4,
     amplitude: "", blur: 1.5, simplify: 1, min_len: 3, threshold: "", angle: "" };
   const STYLE_KEYS = Object.keys(STYLE);
   const styleOf = (ink) => Object.fromEntries(STYLE_KEYS.map((k) => [k, ink?.[k] ?? STYLE[k]]));
@@ -77,7 +77,7 @@
     if ((own.spacing === "" || own.spacing == null) && !ownWidth) own.spacing = job.spacing ?? "";
     own.type ??= ""; // older pens weren't of a kind: keep their width, no bleed
     own.bleed ??= 0;
-    own.feed ??= "";
+    own.speed ??= "";
     for (const k of STYLE_KEYS) own[k] ??= STYLE[k];
     own.picks ??= [];
     own.tol ??= 25;
@@ -124,7 +124,7 @@
 
   // ---- lines, shapes and lettering drawn on top of the picture (p.drawing: {shapes, pen}, in the
   // picture's own mm, so they move with it). DrawLayer edits them on the board while drawOn.
-  const DRAW_PEN = { type: "fineliner", width: 0.4, bleed: 0.05, feed: "", color: "#232629", name: "" };
+  const DRAW_PEN = { type: "fineliner", width: 0.4, bleed: 0.05, speed: "", color: "#232629", name: "" };
   let drawOn = $state(false);
   let drawPen = $state({ ...DRAW_PEN });
   const drawnCount = $derived(p.drawing?.shapes?.length ?? 0);
@@ -343,8 +343,7 @@
         offset = { x: offset.x + m, y: offset.y + m };
       }
       p.margin = 0;
-      delete p.feed; // speeds are global now (a pen can still set its own)
-      delete p.travel;
+      for (const k of ["feed", "travel", "speed", "travel_speed"]) delete p[k]; // speeds are global (a pen can still set its own)
       const job = { ...p };
       const inks = p.inks?.length ? p.inks : p.colors > 1 ? [...Array(p.colors).keys()].map((k) => ({ source: k })) : [{ source: "all" }];
       p.inks = inks.map((i) => ownStyle({ color: null, name: "", ...i }, job));
@@ -1259,14 +1258,14 @@
                 {#if Object.values(penTypes).some((t) => !t.builtin)}<optgroup label="Your pens">{#each Object.entries(penTypes).filter(([, t]) => !t.builtin) as [k, t]}<option value={k}>{t.label}</option>{/each}</optgroup>{/if}
                 <option value="">Other</option>
               </select>
-              {#if penTypes[ink.type]}{@const pt = penTypes[ink.type]}<span class="muted small">{pt.width} mm{+pt.bleed ? `, bleeds ${pt.bleed}` : ""}{pt.feed ? `, ${pt.feed} mm/min` : ""}{pt.one_way ? ", one way" : ""}{pt.cross === false ? ", no crossing" : ""}</span>{/if}
+              {#if penTypes[ink.type]}{@const pt = penTypes[ink.type]}<span class="muted small">{pt.width} mm{+pt.bleed ? `, bleeds ${pt.bleed}` : ""}{pt.speed ? `, ${pt.speed} mm/s` : ""}{pt.one_way ? ", one way" : ""}{pt.cross === false ? ", no crossing" : ""}</span>{/if}
             </div>
             {#if !ink.type}
               <label for="pen">Nib width (mm)</label><input id="pen" type="number" step="0.05" min="0.05" bind:value={ink.width} />
               <label for="bleed" title="how much wider the ink spreads on paper at the normal speed; more when it moves slower">Bleed (mm)</label>
               <input id="bleed" type="number" step="0.05" min="0" bind:value={ink.bleed} />
-              <label for="pfeed" title="leave empty to use the drawing speed in Settings">Speed (mm/min)</label>
-              <input id="pfeed" type="number" step="100" min="100" placeholder={String(live.settings?.feeds?.draw ?? 1800)} bind:value={ink.feed} />
+              <label for="pspeed" title="leave empty to use the drawing speed in Settings">Speed (mm/s)</label>
+              <input id="pspeed" type="number" step="1" min="1" placeholder={String(live.settings?.speeds?.draw ?? 30)} bind:value={ink.speed} />
             {/if}
             {#if ink.source !== "vector"}
               <label for="mode">Style</label>

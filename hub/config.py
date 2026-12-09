@@ -17,7 +17,7 @@ PAPERS = {"A4 portrait": (210, 297), "A4 landscape": (297, 210), "A3 portrait": 
 # kept in settings "pen_presets", which can also change a built-in). Every preset is an ink profile:
 #   width     the nib's line on paper, mm
 #   bleed     how much wider the ink spreads at the reference speed, mm (more when slower: pen_line_width)
-#   feed      its own drawing speed, mm/min ("" = the global speed)
+#   speed     its own drawing speed, mm/s ("" = the global speed)
 #   dot       the blot left where the pen lands, mm (shown in the preview)
 #   gap       the least clear paper to leave between neighbouring lines, mm (spacing is widened to keep it)
 #   cross     whether its lines may cross (wet ink redissolves: no cross-hatching)
@@ -29,7 +29,7 @@ PAPERS = {"A4 portrait": (210, 297), "A4 landscape": (297, 210), "A3 portrait": 
 #   solvent   solvent-based ink (alcohol, paint markers): dissolves and smears whatever's under it, so it
 #             goes down before other pens, not over them
 #   lift      extra pen lift for this pen, servo us past the up position (holders that need more clearance)
-PEN_FIELDS = {"label": "", "base": "", "color": "", "width": 0.4, "bleed": 0.0, "feed": "", "dot": 0.0, "gap": 0.0,
+PEN_FIELDS = {"label": "", "base": "", "color": "", "width": 0.4, "bleed": 0.0, "speed": "", "dot": 0.0, "gap": 0.0,
               "cross": True, "one_way": False, "dry": 0.0, "papers": [], "wet": False, "solvent": False, "lift": 0.0}
 
 # Paper types, chosen when a job is printed. Pens are measured (test card) on 80 gsm printer paper; the
@@ -76,15 +76,73 @@ def pen_presets(settings):
     return out
 
 
-BLEED_REF_FEED = 1800.0        # mm/min: the speed the bleed figures are for
+BLEED_REF_SPEED = 30.0         # mm/s: the speed the bleed figures are for
+MIN_SPEED = 1.0                # mm/s: the slowest drawing speed a pen or setting may ask for
 
 
-def pen_line_width(width, bleed, feed):
-    """The line a pen actually leaves: its nib plus the ink's spread at this speed (mm/min)."""
+def pen_line_width(width, bleed, speed):
+    """The line a pen actually leaves: its nib plus the ink's spread at this speed (mm/s)."""
     if not bleed:
         return float(width)
-    k = (BLEED_REF_FEED / max(float(feed), 100.0)) ** 0.5
+    k = (BLEED_REF_SPEED / max(float(speed), MIN_SPEED)) ** 0.5
     return float(width) + float(bleed) * min(2.0, max(0.5, k))
+
+
+def gcode_f(speed):
+    """A speed in mm/s -> G-code's F, which is mm/min. Everything the hub keeps and shows is in mm/s;
+    only the G-code sent to the plotter (and G-code files) speak mm/min."""
+    return int(round(float(speed) * 60))
+
+
+# ------------------------------------------------------------------ speeds were once kept in mm/min
+# Settings "feeds" {draw, travel}, a pen's "feed", and an image job's params "feed" and "travel" were
+# all mm/min. They're now "speeds", "speed" and "speed"/"travel_speed", in mm/s. These turn old ones into
+# new ones (same real speed) wherever they're kept: settings, jobs, autosaves.
+
+def _per_s(v):
+    if v in (None, ""):
+        return ""
+    try:
+        return round(float(v) / 60.0, 2)
+    except (TypeError, ValueError):
+        return ""
+
+
+def migrate_speeds(obj):
+    """Turn every old mm/min "feed" in obj (and the "travel" next to it, in a job's params) into mm/s,
+    in place, however deep. -> whether anything changed."""
+    changed = False
+    if isinstance(obj, dict):
+        if "feed" in obj and not isinstance(obj["feed"], (dict, list)):
+            f = obj.pop("feed")
+            if "speed" not in obj:
+                obj["speed"] = _per_s(f)
+            if "travel" in obj and isinstance(obj["travel"], (int, float)) and not isinstance(obj["travel"], bool):
+                t = obj.pop("travel")
+                obj.setdefault("travel_speed", _per_s(t))
+            changed = True
+        for v in obj.values():
+            changed = migrate_speeds(v) or changed
+    elif isinstance(obj, list):
+        for v in obj:
+            changed = migrate_speeds(v) or changed
+    return changed
+
+
+def migrate_settings(data):
+    """Old settings (as read from hub.json, before the defaults are merged in) -> mm/s, in place."""
+    changed = False
+    feeds = data.pop("feeds", None)
+    if isinstance(feeds, dict):
+        speeds = data.setdefault("speeds", {})
+        for k in ("draw", "travel"):
+            if k in feeds and k not in speeds and _per_s(feeds[k]) != "":
+                speeds[k] = _per_s(feeds[k])
+        changed = True
+    for k in ("pen_presets", "last_pen"):
+        if data.get(k):
+            changed = migrate_speeds(data[k]) or changed
+    return changed
 
 DEFAULTS = {
     "plotter": {"host": "plotter.local", "port": 2323},   # or its IP address
@@ -92,7 +150,7 @@ DEFAULTS = {
     "board": {"w": 600.0, "h": 1200.0},
     # the paper currently stuck on the board (board mm, origin = board top-left)
     "paper": {"preset": "A4 portrait", "w": 210.0, "h": 297.0, "x": 150.0, "y": 150.0},
-    "feeds": {"draw": 1800, "travel": 3600},   # mm/min: drawing and pen-up travel (a pen may set its own draw speed)
+    "speeds": {"draw": 30.0, "travel": 60.0},   # mm/s: drawing and pen-up travel (a pen may set its own draw speed)
     # the pen of the last image job made: new jobs start with it (its type, colour, width, style...)
     "last_pen": None,
     "pen_presets": {},              # the user's pens (and changes to the built-in ones): see pen_presets()
@@ -131,8 +189,11 @@ class Settings:
     def __init__(self, path=CONFIG_FILE):
         self.path = Path(path)
         self.data = copy.deepcopy(DEFAULTS)
+        migrated = False
         try:
-            _merge(self.data, json.loads(self.path.read_text()))
+            saved = json.loads(self.path.read_text())
+            migrated = migrate_settings(saved)
+            _merge(self.data, saved)
         except (OSError, ValueError):
             pass
         if not (Path(self.data["firmware"]["dir"]) / "server.py").exists():   # a stale path (project moved)
@@ -145,6 +206,8 @@ class Settings:
                 self.data["plotter"]["port"] = int(port)
         if os.environ.get("POLARPLOT_HTTP_PORT"):
             self.data["http"]["port"] = int(os.environ["POLARPLOT_HTTP_PORT"])
+        if migrated:
+            self.save()
 
     def __getitem__(self, k):
         return self.data[k]

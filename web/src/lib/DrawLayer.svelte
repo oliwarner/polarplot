@@ -20,14 +20,15 @@
   }
   const eff = $derived(penTypes[pen?.type] ?? pen); // a named pen: its preset as it is now
   // the line it leaves: nib + bleed, wider when slower (hub/config.py pen_line_width)
-  const lineOf = (width, bleed, feed) => +width + +(bleed || 0) * Math.min(2, Math.max(0.5, Math.sqrt(1800 / Math.max(+feed || 1800, 100))));
-  const feed = $derived(+pen?.feed || +eff?.feed || live.settings?.feeds?.draw || 1800);
-  const penLine = $derived(eff ? lineOf(eff.width, eff.bleed, feed) : 0.45);
+  // the line a pen leaves at this speed (mm/s): as hub/config.py pen_line_width, bleed measured at 30 mm/s
+  const lineOf = (width, bleed, speed) => +width + +(bleed || 0) * Math.min(2, Math.max(0.5, Math.sqrt(30 / Math.max(+speed || 30, 1))));
+  const speed = $derived(+pen?.speed || +eff?.speed || live.settings?.speeds?.draw || 30);
+  const penLine = $derived(eff ? lineOf(eff.width, eff.bleed, speed) : 0.45);
   // the kind of pen whose line comes nearest to w mm
   function nearestPen(w) {
     let best = null;
     for (const [k, t] of Object.entries(penTypes)) {
-      const l = lineOf(t.width, t.bleed, feed);
+      const l = lineOf(t.width, t.bleed, speed);
       if (!best || Math.abs(l - w) < Math.abs(best.line - w)) best = { key: k, label: t.label, line: l };
     }
     return best;
@@ -280,7 +281,7 @@
       {#if !pen.type}
         <label for="dnib">Nib width (mm)</label><input id="dnib" type="number" step="0.05" min="0.05" bind:value={pen.width} />
         <label for="dbl">Bleed (mm)</label><input id="dbl" type="number" step="0.05" min="0" bind:value={pen.bleed} />
-        <label for="dsp">Speed (mm/min)</label><input id="dsp" type="number" step="100" min="100" placeholder={String(live.settings?.feeds?.draw ?? 1800)} bind:value={pen.feed} />
+        <label for="dsp">Speed (mm/s)</label><input id="dsp" type="number" step="1" min="1" placeholder={String(live.settings?.speeds?.draw ?? 30)} bind:value={pen.speed} />
       {/if}
     </div>
   {/if}

@@ -154,11 +154,11 @@
 <section>
   <h3>Speeds</h3>
   <div class="grid2">
-    <label for="fd">Drawing (mm/min)</label><input id="fd" type="number" step="100" bind:value={s.feeds.draw} />
-    <label for="ft">Travel, pen up (mm/min)</label><input id="ft" type="number" step="100" bind:value={s.feeds.travel} />
+    <label for="fd">Drawing (mm/s)</label><input id="fd" type="number" step="1" min="1" bind:value={s.speeds.draw} />
+    <label for="ft">Travel, pen up (mm/s)</label><input id="ft" type="number" step="1" min="1" bind:value={s.speeds.travel} />
   </div>
   <p class="muted small">Every job draws and travels at these, unless a pen sets its own drawing speed. The firmware
-    caps everything at 100 mm/s (6000 mm/min).</p>
+    caps everything at {live.plotter?.max_speed ?? 150} mm/s.</p>
 </section>
 
 <section>
