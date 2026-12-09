@@ -223,7 +223,7 @@
         <button class:on={ui.tab === k && !(narrow && boardTab)} onclick={() => go(k)}>{label}</button>
       {/each}
     </nav>
-    <div class="panel">
+    <div class="panel" class:editing={ui.tab === "queue" && composing && !drawing}>
       {#if ui.tab === "recover"}<Recover />
       {:else if ui.tab === "job"}<Job />
       {:else if ui.tab === "control"}<Controls />
@@ -362,6 +362,13 @@
     overflow: auto;
     padding: 10px 12px 24px;
     flex: 1;
+  }
+  /* the job editor has the whole pane: it scrolls its own steps, with its footer below them */
+  .panel.editing {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
   }
   .stage {
     display: flex;

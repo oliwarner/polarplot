@@ -921,13 +921,22 @@
     const s = Math.max(0, Date.now() / 1000 - t);
     return s < 90 ? "a moment ago" : s < 3600 ? `${Math.round(s / 60)} minutes ago` : s < 86400 * 1.5 ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / 86400)} days ago`;
   };
+  // the footer's height (a phone leaves room for it), and each step starts at its top
+  let ctaH = $state(0);
+  let bodyEl = $state();
+  $effect(() => {
+    void step;
+    if (bodyEl) bodyEl.scrollTop = 0;
+    if (matchMedia("(max-width: 800px)").matches && active) untrack(() => window.scrollTo({ top: 0 }));
+  });
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 </script>
 
 <svelte:window onpaste={onPaste} onbeforeunload={flush} />
 <svelte:document onvisibilitychange={() => document.hidden && flush()} />
 
-<div class="newjob" class:open={active}>
+<div class="newjob" class:open={active} style="--cta-h: {ctaH}px">
+<div class="body" bind:this={bodyEl}>
 
 {#if active}
   <header class="wiz">
@@ -1391,9 +1400,9 @@
 {/if}
 
 <!-- the footer: what it's doing, and where to go next -->
+</div>
 {#if active}
-  <div class="spacer" aria-hidden="true"></div>
-  <footer class="cta">
+  <footer class="cta" bind:offsetHeight={ctaH}>
     <div class="status small" aria-live="polite">
       {#if cutting}<span class="spin" aria-hidden="true"></span> Cutting out the subject… (the first time, the hub downloads its model)
       {:else if busy || stepBusy}<span class="spin" aria-hidden="true"></span> {stepBusy ? "Saving…" : "Generating…"}
@@ -1805,26 +1814,42 @@
   }
   /* the editor fills the pane, so the footer sits at its bottom on a short step, and stays there
      (sticky) on a long one that scrolls; on a phone the page scrolls, and it sticks to the screen */
+  /* The editor fills the pane (App gives it the whole pane while it's open): the steps scroll in .body
+     and the footer sits under them, always in view. On a phone the page scrolls instead, so the
+     footer is fixed to the bottom of the screen and the body leaves room for it. */
   .newjob.open {
-    min-height: 100%;
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
   }
-  .newjob.open > :global(*) {
-    flex: none;
+  .newjob.open > .body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 12px 16px;
   }
   .cta {
-    position: sticky;
-    bottom: -24px;
+    flex: none;
     z-index: 4;
-    margin: auto -12px -24px;
     padding: 8px 12px 12px;
     background: var(--panel);
     border-top: 1px solid var(--line);
     box-shadow: 0 -6px 12px -8px rgba(0, 0, 0, 0.18);
   }
-  .spacer {
-    height: 14px;
+  @media (max-width: 800px) {
+    .newjob.open > .body {
+      overflow: visible;
+      padding-bottom: calc(var(--cta-h) + 16px);
+    }
+    .cta {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 6;
+      padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    }
   }
   .cta .status {
     min-height: 18px;
