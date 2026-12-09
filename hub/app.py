@@ -971,16 +971,28 @@ async def image_info(iid: str):
 
 @app.get("/api/images/{iid}/subject")
 async def image_subject(iid: str):
-    """What Trim keeps once the subject is cut out. The first call for a picture runs the cut-out
-    model (and, the very first time, downloads it), so it can take a while; after that it's cached."""
+    """What Trim keeps once the subject is cut out, and the subject's colours. The first call for a
+    picture runs the cut-out model (and, the very first time, downloads it); after that it's cached."""
     p = image_path(iid)
     if not p:
         raise HTTPException(404)
     try:
-        box = await asyncio.get_running_loop().run_in_executor(hub.pool, pipeline.subject_box, str(p))
+        return await asyncio.get_running_loop().run_in_executor(hub.pool, pipeline.subject_info, str(p))
     except Exception as e:  # noqa
         raise HTTPException(400, f"cut-out failed: {e}")
-    return {"trim": box}
+
+
+@app.get("/api/images/{iid}/subject.png")
+async def image_subject_png(iid: str):
+    """The picture with everything but its subject turned to paper."""
+    p = image_path(iid)
+    if not p:
+        raise HTTPException(404)
+    try:
+        png = await asyncio.get_running_loop().run_in_executor(hub.pool, pipeline.subject_png, str(p))
+    except Exception as e:  # noqa
+        raise HTTPException(400, f"cut-out failed: {e}")
+    return Response(png, media_type="image/png")
 
 
 @app.post("/api/generate")

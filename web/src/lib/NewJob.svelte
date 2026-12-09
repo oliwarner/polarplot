@@ -46,14 +46,17 @@
     amplitude: "", blur: 1.5, simplify: 1, min_len: 3, threshold: "", angle: "" };
   const STYLE_KEYS = Object.keys(STYLE);
   const styleOf = (ink) => Object.fromEntries(STYLE_KEYS.map((k) => [k, ink?.[k] ?? STYLE[k]]));
-  // a new pen is like the given one; the first pen of a new job is the last pen used (the hub remembers it)
+  // a new pen is like the given one; the first pen of a new job is the last pen used (the hub remembers
+  // it), but never its name: names say what a pen draws in that job
   const newInk = (source, like = null) => {
     const last = live.settings?.last_pen;
     const base = like ?? last ?? STYLE;
-    return { source, color: like ? null : last?.color ?? null, name: like ? "" : last?.name ?? "", picks: [], tol: 25,
+    return { source, color: like ? null : last?.color ?? null, name: "", picks: [], tol: 25,
       skip_picked: true, ...styleOf(base) };
   };
   const defaultInks = () => [newInk("all")];
+  // colours to pick from: the subject's alone while it's cut out
+  const pickColours = $derived((p.cutout && image?.subjectColours) || image?.colours || []);
   const penTypes = $derived(live.penTypes ?? {});
   function setType(ink, t) {
     ink.type = t;
@@ -840,7 +843,7 @@
     const id = image.id;
     cutting = true;
     api.get(`/api/images/${id}/subject`)
-      .then((r) => { if (image?.id === id) image.subjectTrim = r.trim; })
+      .then((r) => { if (image?.id === id) Object.assign(image, { subjectTrim: r.trim, subjectColours: r.colours }); })
       .catch((e) => { p.cutout = false; act(() => Promise.reject(e)); })
       .finally(() => (cutting = false));
   });
@@ -1144,7 +1147,8 @@
             <label for="src">Draws</label>
             <select id="src" value={typeof ink.source === "number" ? "colour" : ink.source} onchange={(e) => setSource(e.target.value)}>
               <option value="all">the whole picture</option>
-              <option value="colour">a colour of the picture</option>
+              <!-- the automatic split into colours is set aside for now: only older jobs that use it show it -->
+              {#if typeof ink.source === "number"}<option value="colour">a colour of the picture (older jobs)</option>{/if}
               <option value="pick">colours I pick</option>
               {#if image?.vector}<option value="vector">the {docKind}'s own lines</option>{/if}
             </select>
@@ -1212,9 +1216,9 @@
                   {/each}
                   <span class="muted small">the {docKind}'s own colours: each takes exactly the areas filled with it</span>
                 </div>
-              {:else if image.colours?.length}
+              {:else if pickColours.length}
                 <div class="palette" aria-label="the picture's main colours">
-                  {#each image.colours as c}
+                  {#each pickColours as c}
                     <button class="swatch" class:on={ink.picks.includes(c.color)} style="background:{c.color}"
                       title="{c.color} · {Math.round(c.share * 100)}% of the ink" aria-label="pick {c.color}" onclick={() => togglePick(c.color)}></button>
                   {/each}
@@ -1222,7 +1226,7 @@
               {/if}
               <div class="samplebox">
                 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-                <img class="sample" bind:this={sampleImg} src="/api/images/{image.id}" alt="Colours to pick from" draggable="false"
+                <img class="sample" bind:this={sampleImg} src={p.cutout && image.subjectTrim ? `/api/images/${image.id}/subject.png` : `/api/images/${image.id}`} alt="Colours to pick from" draggable="false"
                   onpointerdown={sampleDown} onpointermove={sampleMove} onpointerup={sampleUp}
                   onpointercancel={() => ((picking = false), (loupe = null))} onpointerleave={(e) => e.pointerType === "mouse" && (loupe = null)} />
                 {#if loupe}
