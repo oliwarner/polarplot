@@ -22,25 +22,25 @@ Take the belts off the pulleys (or rest the gondola on something), and set `MOTO
 
 ### Guided setup
 
-Download MicroPython for the ESP32-C3 from [micropython.org/download/ESP32_GENERIC_C3](https://micropython.org/download/ESP32_GENERIC_C3/) (1.24 or later; developed on 1.29), then:
-
 ```sh
-uv run --group flash tools/setup_plotter.py --micropython ~/Downloads/ESP32_GENERIC_C3-*.bin
+polarplot setup                                   # installed from the .deb
+uv run --group flash tools/setup_plotter.py       # or, from the project folder
 ```
 
-Leave `--micropython` out if the board already runs MicroPython. The setup goes step by step, stops at the first problem, and says what to do about it:
+There's nothing to download first: on a new board it puts on the MicroPython build named in [`micropython.json`](micropython.json) (1.29 for the ESP32-C3; the .deb carries it, a checkout downloads it once and checks its SHA-256). `--micropython FILE.bin` flashes another build instead, and `--flash` reflashes a board that already runs MicroPython. The setup goes step by step, stops at the first problem, and says what to do about it:
 
-1. **MicroPython.** Flashes it, or checks that the board runs it.
-2. **Drivers.** Both TMC2209s answer on the UART and report no short, overheating or undervoltage ([`bringup.py`](bringup.py)). Nothing moves.
-3. **Motors.** If you say yes, the servo wiggles, then each motor turns a quarter turn out and back, slowly, at 250 mA (the plotter draws at 600 mA). It says what to change in `agent.py` if a motor is the wrong one or turns the wrong way.
-4. **Wi-Fi and the link to the hub.** Asks for your Wi-Fi name and password and writes `wifi_secrets.py` (gitignored, readable only by you). The board joins the network, sends this computer a packet on the hub's announcement port and takes a connection from it on the plotter's port ([`linktest.py`](linktest.py)), so a firewall or a router that keeps Wi-Fi devices apart shows up now, not later. `HUB` is set to this computer.
-5. **Update key.** Makes `fw_key.py` if the hub hasn't yet, copies it to the board over USB, and checks the board's copy matches. The key only ever travels over the cable, and isn't shown.
-6. **Install.** Copies the firmware across, restarts the board and shows its output until it says it's ready on Wi-Fi. From here the motors hold at full current. It also sets up the pen servo on GPIO 9 (`--servo-gpio` for another), centred, for you to tune in the hub's Control tab.
-7. **Hub.** If the hub is running, points it at the plotter and waits for it to connect.
+1. **Which board.** Lists the ESP32s on USB, with what each says it is and its serial number, and asks which is the plotter if there's more than one (with `--yes` it stops instead; `--port` names one). It shows the board's chip and MAC address and asks before going on, and refuses anything that isn't an ESP32-C3. Before erasing, and again before it copies the key and installs, it checks the MAC is still the same board.
+2. **MicroPython.** Checks the board runs it. If it doesn't, it says so, names the board, asks, then erases it and flashes MicroPython.
+3. **Drivers.** Both TMC2209s answer on the UART and report no short, overheating or undervoltage ([`bringup.py`](bringup.py)). Nothing moves.
+4. **Motors.** If you say yes, the servo wiggles, then each motor turns a quarter turn out and back, slowly, at 250 mA (the plotter draws at 600 mA). It says what to change in `agent.py` if a motor is the wrong one or turns the wrong way.
+5. **Wi-Fi and the link to the hub.** Asks for your Wi-Fi name and password and writes `wifi_secrets.py` beside the update key (gitignored in a checkout; readable only by you). The board joins the network, sends this computer a packet on the hub's announcement port and takes a connection from it on the plotter's port ([`linktest.py`](linktest.py)), so a firewall or a router that keeps Wi-Fi devices apart shows up now, not later. `HUB` is set to this computer.
+6. **Update key.** Makes `fw_key.py` if the hub hasn't yet, copies it to the board over USB, and checks the board's copy matches. The key only ever travels over the cable, and isn't shown.
+7. **Install.** Copies the firmware across, restarts the board and shows its output until it says it's ready on Wi-Fi. From here the motors hold at full current. It also sets up the pen servo on GPIO 9 (`--servo-gpio` for another), centred, for you to tune in the hub's Control tab.
+8. **Hub.** If the hub is running, points it at the plotter and waits for it to connect.
 
 Then unplug the USB cable, switch the 12 V supply off, put the buck's wire back on the 5V pin, and switch on. The plotter starts by itself and announces itself to the hub. From now on, update its firmware from the hub.
 
-You can run the setup again at any time, for example to change Wi-Fi network. It keeps what the board has saved (pen position, calibration, servo). `--no-motors` skips the motor test, `--port` picks the board if there's more than one, and `--hub-ip` sets the hub's address if it runs on another computer (copy its `fw_key.py` here first).
+You can run the setup again at any time, for example to change Wi-Fi network. It keeps what the board has saved (pen position, calibration, servo). `--no-motors` skips the motor test, `--port` names the board, and `--hub-ip` sets the hub's address if it runs on another computer (copy its `fw_key.py` here first).
 
 ### By hand
 

@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+  if [ -z "$2" ]; then
+    cat <<'MSG'
+
+Polar Plot is installed. As the user who'll run the plotter (not root):
+
+  polarplot service    start the hub now and at every boot, then open http://localhost:8080/
+  polarplot setup      set up the plotter, plugged in over USB
+
+To use the USB port you need to be in the dialout group: sudo usermod -aG dialout $USER
+(then log out and back in).
+
+MSG
+  else
+    echo "Polar Plot upgraded: restart the hub with  systemctl --user restart polarplot-hub"
+  fi
+fi
+exit 0

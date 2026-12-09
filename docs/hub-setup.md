@@ -6,6 +6,19 @@ Set the hub up before the plotter: the plotter's first install copies the hub's 
 
 ## 1. Install
 
+### From the .deb (Debian 12+, Ubuntu 22.04+, Raspberry Pi OS 64-bit)
+
+Download `polarplot_<version>_amd64.deb`, or `_arm64` for a Raspberry Pi, from [the latest release](https://github.com/oliwarner/polarplot/releases/latest), then:
+
+```sh
+sudo apt install ./polarplot_*.deb
+sudo usermod -aG dialout $USER      # to use the plotter's USB port for its setup; then log out and in
+```
+
+Everything goes in `/opt/polarplot`, with its own Python and libraries, so the system's Python doesn't matter. It gives you one command, `polarplot`: `polarplot service` runs the hub as a service (step 3), `polarplot hub` runs it in the terminal (step 2), and `polarplot setup` sets up the plotter (step 5). Your settings and jobs are kept in your home folder, as below, so removing or upgrading the package leaves them alone. Skip to the optional packages.
+
+### From a checkout
+
 You need Git and [uv](https://docs.astral.sh/uv/getting-started/installation/), which fetches Python 3.11 or later by itself if the system's is older.
 
 ```sh
@@ -32,19 +45,19 @@ Without them everything else works.
 ## 2. First start
 
 ```sh
-uv run python -m hub
+uv run python -m hub      # from the .deb: polarplot hub
 ```
 
 Open `http://localhost:8080/` (or `http://<hub-computer>:8080/` from another device). Run it from the project folder: the hub finds its firmware and helper scripts from there.
 
-On this first start the hub makes the plotter's **firmware-update key**, `firmware/fw_key.py`: a random string, unique to your copy of the project, readable only by your user, and never committed. The plotter gets the same file over USB when you set it up, and refuses any update that doesn't carry it. Don't share it, and don't delete it: without it the hub can't update the plotter, and you'd need the USB cable to put a new one on.
+On this first start the hub makes the plotter's **firmware-update key**, `fw_key.py`, in `firmware/` in a checkout or `~/.local/share/polarplot/firmware/` from the .deb: a random string, unique to your copy of the project, readable only by your user, and never committed. The plotter gets the same file over USB when you set it up, and refuses any update that doesn't carry it. Don't share it, and don't delete it: without it the hub can't update the plotter, and you'd need the USB cable to put a new one on.
 
 Stop it with Ctrl-C once you've seen it start.
 
 ## 3. Run it as a service
 
 ```sh
-./systemd/install.sh
+./systemd/install.sh      # from the .deb: polarplot service
 ```
 
 This installs a systemd **user** service, `polarplot-hub`, that starts at boot whether or not you're logged in, and restarts the hub if it stops. If it says so, run `sudo loginctl enable-linger $USER` once.
@@ -77,12 +90,12 @@ Some routers keep Wi-Fi devices apart ("client isolation", or a guest network). 
 With the hub installed, set the plotter up over USB from this same folder:
 
 ```sh
-uv run --group flash tools/setup_plotter.py
+uv run --group flash tools/setup_plotter.py      # from the .deb: polarplot setup
 ```
 
 See [firmware/README.md](../firmware/README.md#first-install-usb). It points the hub at the plotter when it's done.
 
-If you set the plotter up from a different computer from the hub's, copy `firmware/fw_key.py` from the hub's project folder to that computer's first, and give the setup `--hub-ip <hub's address>`.
+If you set the plotter up from a different computer from the hub's, copy the hub's `fw_key.py` to the same place on that computer first, and give the setup `--hub-ip <hub's address>`.
 
 ## Where things are kept
 
@@ -90,13 +103,15 @@ If you set the plotter up from a different computer from the hub's, copy `firmwa
 |---|---|
 | `~/.config/polarplot/hub.json` | Settings: the plotter's address, pens, speeds, printer. Edited from the Settings tab; the file is plain JSON |
 | `~/.local/share/polarplot/` | Jobs, uploaded pictures, history, autosaves, and the subject cut-out model (176 MB, downloaded the first time it's used) |
-| `firmware/fw_key.py` (project folder) | The firmware-update key |
+| `firmware/fw_key.py` (project folder), or `~/.local/share/polarplot/firmware/fw_key.py` from the .deb | The firmware-update key, and the plotter's `wifi_secrets.py` beside it |
 
 To back up the hub, copy those three. To move it to another computer, put them in the same places there.
 
 The port and address the hub listens on are in `hub.json` under `"http"` (default `{"host": "0.0.0.0", "port": 8080}`). Restart the hub after changing them.
 
 ## Updating
+
+From the .deb: install the new release's .deb the same way, then `systemctl --user restart polarplot-hub`. From a checkout:
 
 ```sh
 cd polarplot

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+# bytecode Python wrote after install (it shouldn't: the tree is root's), so the folder goes cleanly
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  find /opt/polarplot -name __pycache__ -type d -empty -delete 2>/dev/null || true
+  rmdir /opt/polarplot 2>/dev/null || true
+fi
+exit 0

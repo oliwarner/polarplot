@@ -108,7 +108,7 @@ DEFAULTS = {
     "notify": {"url": "", "pen_change": True, "job_end": True},
     "motors_fallback": [[21.5, 32.0], [578.5, 32.0]],   # used until the plotter reports its own
     # over-the-air firmware: the plotter's files (firmware/ in this project). The update key isn't a
-    # setting: it's in firmware/fw_key.py, made on the hub's first run (hub/firmware.py ensure_key)
+    # setting: it's in fw_key.py, made on the hub's first run (hub/firmware.py ensure_key, key_dir)
     "firmware": {"dir": str(FIRMWARE_DIR)},
     "announce_port": 2324,          # the plotter broadcasts "I'm here" on this UDP port
     "follow_announce": True,        # switch to the address the plotter announces if it changes

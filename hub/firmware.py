@@ -20,14 +20,30 @@ from pathlib import Path
 
 log = logging.getLogger("hub.firmware")
 
-KEY_FILE = "fw_key.py"        # in the firmware folder: made on first run, gitignored, copied to the board
+KEY_FILE = "fw_key.py"        # made on first run, gitignored, copied to the board: see key_dir
+
+
+def key_dir(fw_dir):
+    """Where this computer keeps the plotter's secrets (fw_key.py, and wifi_secrets.py from the USB setup):
+    the firmware folder itself in a project checkout, or, when that's read-only (the .deb puts it in
+    /opt/polarplot), ~/.local/share/polarplot/firmware."""
+    import os
+    from .config import DATA_DIR
+    fw_dir = Path(fw_dir)
+    if os.access(fw_dir, os.W_OK) and not (fw_dir.parent / ".packaged").exists():   # (root can write /opt)
+        return fw_dir
+    return DATA_DIR / "firmware"
+
+
+def key_path(fw_dir):
+    return key_dir(fw_dir) / KEY_FILE
 
 
 def read_key(fw_dir):
-    """FW_KEY from <fw_dir>/fw_key.py, or None."""
+    """FW_KEY from fw_key.py (in key_dir(fw_dir)), or None."""
     import re
     try:
-        m = re.search(r'^FW_KEY\s*=\s*["\']([^"\']+)["\']', (Path(fw_dir) / KEY_FILE).read_text(), re.M)
+        m = re.search(r'^FW_KEY\s*=\s*["\']([^"\']+)["\']', key_path(fw_dir).read_text(), re.M)
     except OSError:
         return None
     return m.group(1) if m else None
@@ -41,7 +57,7 @@ def _key_file_text(key):
 
 
 def ensure_key(fw_dir, legacy=None):
-    """The firmware-update key, made the first time it's needed. It lives in firmware/fw_key.py, a tiny
+    """The firmware-update key, made the first time it's needed. It lives in fw_key.py (see key_dir), a tiny
     module the board imports and the hub reads, so the two can't disagree. `legacy` is a key from
     before (the hub's old firmware.key setting), kept so a board that already has it still updates."""
     import os
@@ -50,7 +66,8 @@ def ensure_key(fw_dir, legacy=None):
     if key:
         return key
     key = legacy or secrets.token_hex(16)
-    path = Path(fw_dir) / KEY_FILE
+    path = key_path(fw_dir)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     path.write_text(_key_file_text(key))
     os.chmod(path, 0o600)
     log.info("made a new firmware-update key in %s", path)
@@ -143,7 +160,7 @@ class Updater:
         if not self.hub.link.connected:
             raise RuntimeError("the plotter is not connected")
         if not read_key(self.hub.settings["firmware"]["dir"]):
-            raise RuntimeError(f"no firmware key: {KEY_FILE} is missing from the firmware folder (restart the hub to make one)")
+            raise RuntimeError(f"no firmware key: {key_path(self.hub.settings['firmware']['dir'])} is missing (restart the hub to make one)")
         self.task = asyncio.create_task(self._run())
 
     async def _ask(self, line):
@@ -260,7 +277,7 @@ def rotate(fw_dir, hub_url="http://localhost:8080"):
             time.sleep(2)
     else:
         raise SystemExit(f"the plotter hasn't come back: {KEY_FILE} here is unchanged (it may have rolled back)")
-    path = Path(fw_dir) / KEY_FILE
+    path = key_path(fw_dir)
     path.write_text(text)
     os.chmod(path, 0o600)
     print(f"new key in {path} and on the plotter")
@@ -282,4 +299,4 @@ if __name__ == "__main__":
         rotate(a.dir, a.hub)
     else:
         ensure_key(a.dir)
-        print(f"firmware-update key: {a.dir / KEY_FILE}")
+        print(f"firmware-update key: {key_path(a.dir)}")
