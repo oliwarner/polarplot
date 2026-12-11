@@ -595,7 +595,7 @@
   // ---- pens
   const palette = $derived(gen?.palette ?? []);
   const inkColourOf = (ink) =>
-    ink.color ?? (ink.source === "pick" ? ink.picks?.[0] ?? DARK : ink.source === "vector" ? ink.picks?.[0] ?? DARK
+    ink.color ?? (ink.source === "pick" ? (ink.invert ? DARK : ink.picks?.[0] ?? DARK) : ink.source === "vector" ? ink.picks?.[0] ?? DARK
       : ink.source === "all" ? DARK : palette[ink.source] ?? "#999999");
   const inkTitle = (ink, i) => ink.name?.trim() || `Pen ${i + 1}`;
   // the tabs: one per pen, in drawing order
@@ -659,7 +659,9 @@
     ink.source = v === "colour" ? 999 : v;
     syncColours();
   }
-  const hasPicks = $derived(p.inks?.some((i) => i.source === "pick" && i.picks?.length));
+  const hasPicks = $derived(p.inks?.some((i) => i.source === "pick" && !i.invert && i.picks?.length));
+  // other pens that pick colours: what an inverted pen leaves out
+  const otherPicks = $derived(p.inks?.some((i) => i !== ink && i.source === "pick" && !i.invert && i.picks?.length));
   // colours picked by hand: from the picture's main colours, or by clicking on the picture
   function togglePick(hex) {
     hex = hex.toLowerCase();
@@ -1195,6 +1197,12 @@
               {(ink.infill.pct ?? 100) >= 100 ? "Solid: anything the pattern leaves bare (a narrow tip, a corner) gets a line through it too, even if that spills a hair over the edge." : "Lighter than solid: just the pattern, inside the outline."}</p>{/if}
           {:else if ink.source === "pick"}
             <div class="pick">
+              <div class="row invert">
+                <button class:on={ink.invert} aria-pressed={!!ink.invert}
+                  title="draw everything that isn't picked: by this pen or any other"
+                  onclick={() => (ink.invert = !ink.invert)}>⇄ {ink.invert ? "Inverted" : "Invert selection"}</button>
+                {#if ink.invert}<span class="muted small">{ink.picks.length ? "everything except these colours" : ""}{ink.picks.length && otherPicks ? " and " : ""}{otherPicks ? "everything except what other pens pick" : ""}{!ink.picks.length && !otherPicks ? "everything: pick colours to leave out" : ""}</span>{/if}
+              </div>
               <div class="chosen">
                 {#each ink.picks as h (h)}
                   <button class="chip" title="remove {h}" onclick={() => togglePick(h)}><span class="sw" style="background:{h}"></span>{h} ✕</button>
@@ -1204,7 +1212,7 @@
                       → <span class="sw" style="background:{n}"></span>{n}</button>
                   {/if}
                 {:else}
-                  <span class="muted small">Nothing picked yet: click the picture, or a colour below.</span>
+                  <span class="muted small">{ink.invert ? (otherPicks ? "Nothing of its own left out: click the picture, or a colour below, to leave out more." : "Nothing left out yet: click the picture, or a colour below.") : "Nothing picked yet: click the picture, or a colour below."}</span>
                 {/each}
               </div>
               {#if pdfFills.length}
@@ -1245,8 +1253,13 @@
                   <span class="small muted">{ink.tol}</span>
                 </div>
               {/if}
-              <p class="muted small">{onlyFills ? `Exactly the ${docKind}'s areas in these colours.` : ink.exact ? "Only these colours, near enough." : "Each picked colour takes in its lighter tints too."}
-                Pens that draw the whole picture leave picked colours out.</p>
+              {#if ink.invert}
+                <p class="muted small">Inverted: this pen fills in solidly wherever nothing is picked, bare paper included{p.cutout ? " (so all round the cut-out subject)" : ""}.
+                  Pens that draw the whole picture still draw there.</p>
+              {:else}
+                <p class="muted small">{onlyFills ? `Exactly the ${docKind}'s areas in these colours.` : ink.exact ? "Only these colours, near enough." : "Each picked colour takes in its lighter tints too."}
+                  Pens that draw the whole picture leave picked colours out.</p>
+              {/if}
             </div>
           {/if}
 
@@ -1670,6 +1683,11 @@
     border-left: 3px solid var(--accent-soft);
     padding-left: 8px;
     margin: 6px 0;
+  }
+  .invert button.on {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
   }
   .chosen {
     display: flex;

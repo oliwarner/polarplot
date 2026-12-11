@@ -613,9 +613,10 @@ def resolve_inks(p):
             ink["picks"] = [h for h in (ink.get("picks") or []) if isinstance(h, str) and len(h.lstrip("#")) == 6]
         elif src == "pick":
             picks = [h for h in (ink.get("picks") or []) if isinstance(h, str) and len(h.lstrip("#")) == 6]
-            if not picks:
+            if not picks and not ink.get("invert"):
                 continue                     # nothing picked yet: nothing to draw
             ink["picks"] = picks
+            ink["invert"] = bool(ink.get("invert"))
         elif src != "all":
             try:
                 src = int(src)
@@ -789,10 +790,14 @@ def generate(image_path, params, center_mm):
         key = (str(image_path), os.path.getmtime(image_path), rot, bool(p.get("trim")))
         palette, layers = separate_cached(key, img, colors, chosen if match else None)
     picked, claimed = {}, None                      # ink -> its grey map; everything picked by any pen
+    inverse = []                                    # inverted pens and what they picked themselves
     fines = {}                                      # ink -> its areas worked out finely (a PDF's fills), for colouring in
     fmap = None
     for ink in inks:
-        if ink["source"] == "pick":
+        if ink["source"] == "pick" and not ink["picks"]:
+            picked[ink["_i"]], own = None, np.zeros(img.shape[:2], bool)   # inverted, nothing of its own picked
+            inverse.append((ink, own))
+        elif ink["source"] == "pick":
             tol, exact = _num(ink.get("tol"), 25.0), bool(ink.get("exact"))
             # a PDF page: a picked colour that's one of its fills takes exactly the areas filled with it
             # (top-most fill: white or other colours painted over it are left out); others are read off the picture
@@ -815,7 +820,17 @@ def generate(image_path, params, center_mm):
                 ff = FineFills(src_pdf[0], src_pdf[1], vec, (w0, h0), idx, list(steps))
                 fines[ink["_i"]] = ff if g2 is None else (
                     lambda boxes, ff=ff, g2=g2: [a | ig._upsample(g2, b[:4], b[4]) for a, b in zip(ff(boxes), boxes)])
+            if ink["invert"]:
+                inverse.append((ink, m))            # what's left once the others are known
+                fines.pop(ink["_i"], None)
+                continue
             claimed = m if claimed is None else claimed | m
+    # inverted pens: everything that neither they nor any other pen picks, paper included, solid
+    # (not counted as picked: whole-picture pens still draw there)
+    for ink, own in inverse:
+        rest = ~(own if claimed is None else own | claimed)
+        rest = cv2.morphologyEx(rest.astype(np.uint8), cv2.MORPH_OPEN, np.ones((2, 2), np.uint8)) > 0
+        picked[ink["_i"]] = np.where(rest, 0, 255).astype(np.uint8)
     # the PDF's own lines with infill: its filled shapes in the pen's colours (all but white, if it has none),
     # to be coloured in inside the outlines it draws
     for ink in inks:
@@ -872,7 +887,7 @@ def generate(image_path, params, center_mm):
                 gray = whole if keep_all else whole_rest
             color = ink.get("color") or INK_DARK
         elif src == "pick":
-            gray, color = picked[ink["_i"]], ink.get("color") or ink["picks"][0]
+            gray, color = picked[ink["_i"]], ink.get("color") or (INK_DARK if ink["invert"] else ink["picks"][0])
         else:
             if src >= len(layers):
                 continue
