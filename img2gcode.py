@@ -31,6 +31,10 @@ import cv2
 import numpy as np
 
 
+# Bump when the lines made from the same picture and settings change (the hub caches them by those).
+PATHS_VERSION = 2
+
+
 # --------------------------------------------------------------------------- #
 # Image preparation
 # --------------------------------------------------------------------------- #
@@ -77,10 +81,13 @@ def contour_paths(gray, levels, blur, simplify):
     return paths
 
 
-def hatch_paths(gray, spacing_px, layers, blur, min_run, angle=0.0, interleave=False):
+def hatch_paths(gray, spacing_px, layers, blur, min_run, angle=0.0, interleave=False, join=True):
     """Scanline hatching. Darker areas get more layers (more angles). `angle` turns them all
     (colour layers use different angles so their hatching doesn't coincide). interleave: every other
-    row first, then the rows between (wet ink gets time to dry before its neighbour is drawn)."""
+    row first, then the rows between (wet ink gets time to dry before its neighbour is drawn).
+    join: a row carries on into the next one (back and forth) wherever the turn between them is short
+    and stays on the dark area, so the pen only lifts where the area breaks up or turns back on itself.
+    Off for pens that must draw every row the same way."""
     angle_off = angle
     g = cv2.GaussianBlur(gray, (0, 0), blur) if blur > 0 else gray
     dark = 1.0 - g.astype(np.float32) / 255.0
@@ -90,6 +97,7 @@ def hatch_paths(gray, spacing_px, layers, blur, min_run, angle=0.0, interleave=F
     paths = []
     diag = int(math.hypot(h, w)) + 4
     cx, cy = w / 2.0, h / 2.0
+    step = max(1, int(round(spacing_px)))
     for a0, thr in schedule:
         angle = a0 + angle_off
         # Rotate the image so hatch lines become horizontal rows.
@@ -99,20 +107,49 @@ def hatch_paths(gray, spacing_px, layers, blur, min_run, angle=0.0, interleave=F
         rot = cv2.warpAffine(dark, M, (diag, diag), flags=cv2.INTER_LINEAR, borderValue=0)
         Minv = cv2.invertAffineTransform(M)
         mask = rot > thr
-        rows = list(range(0, diag, max(1, int(round(spacing_px)))))
-        if interleave:
-            rows = rows[0::2] + rows[1::2]
-        for y in rows:
-            row = mask[y]
-            if not row.any():
-                continue
-            d = np.diff(np.concatenate([[0], row.view(np.int8), [0]]))
-            starts = np.where(d == 1)[0]
-            ends = np.where(d == -1)[0] - 1
-            for xs, xe in zip(starts, ends):
-                if xe - xs < min_run:
-                    continue
-                pts = np.array([[xs, y], [xe, y]], dtype=np.float32)
+        # the turns may run along the area's edge: a pixel's grace either side of it
+        near = cv2.dilate(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+        rows = list(range(0, diag, step))
+        passes = [rows[0::2], rows[1::2]] if interleave else [rows]
+        for rows in passes:
+            done, active = [], []                    # chain: [points (rotated px), run (x0, x1), y, ended right]
+            for y in rows:
+                row = mask[y]
+                runs = []
+                if row.any():
+                    d = np.diff(np.concatenate([[0], row.view(np.int8), [0]]))
+                    runs = [(float(a), float(b)) for a, b in zip(np.where(d == 1)[0], np.where(d == -1)[0] - 1)
+                            if b - a >= min_run]
+                took_c, took_r = set(), {}
+                if join and active and runs:
+                    cand = []
+                    for ci, (pts, run, cy0, right) in enumerate(active):
+                        ex = run[1] if right else run[0]
+                        for ri, (a, b) in enumerate(runs):
+                            bx = b if right else a
+                            dist = math.hypot(bx - ex, y - cy0)
+                            if dist <= 4.0 * step and _inside(near, (ex, cy0), (bx, y)):
+                                cand.append((dist, ci, ri))
+                    for dist, ci, ri in sorted(cand):
+                        if ci not in took_c and ri not in took_r:
+                            took_c.add(ci)
+                            took_r[ri] = ci
+                nxt = []
+                for ci, c in enumerate(active):
+                    if ci not in took_c:
+                        done.append(c[0])
+                for ri, (a, b) in enumerate(runs):
+                    if ri in took_r:
+                        pts, _, _, right = active[took_r[ri]]
+                        # carry on: in at the end nearest the last row's end, out at the other
+                        pts += [(b, y), (a, y)] if right else [(a, y), (b, y)]
+                        nxt.append([pts, (a, b), y, not right])
+                    else:
+                        nxt.append([[(a, y), (b, y)], (a, b), y, True])
+                active = nxt
+            done += [c[0] for c in active]
+            for pts in done:
+                pts = np.array(pts, dtype=np.float32)
                 back = (Minv[:, :2] @ pts.T).T + Minv[:, 2]
                 paths.append(back.astype(float))
     return paths
@@ -737,6 +774,18 @@ def order_paths(paths, reverse=True):
     return out
 
 
+def join_touching(paths, tol):
+    """Paths in drawing order -> the same, with each one that starts where the last one ended (within
+    tol) carried on from it instead of being a new stroke (a lift and a landing)."""
+    out = []
+    for p in paths:
+        if out and len(p) and np.hypot(*(p[0] - out[-1][-1])) <= tol:
+            out[-1] = np.vstack([out[-1], p[1:]])
+        else:
+            out.append(p)
+    return out
+
+
 # --------------------------------------------------------------------------- #
 # Colouring in: flat areas (a colour picked from the picture) filled, not shaded
 # --------------------------------------------------------------------------- #
@@ -1040,7 +1089,8 @@ def fill_paths(gray, mode, pen_px, spacing_px, edge_px, angle=45.0, thin="line",
             cv2.erode(region, _disc(-edge_px)) if edge_px < -0.5 else region
         if join_px > 0.5:                      # close the gaps between near patches: one patch, one scribble
             body = cv2.morphologyEx(body, cv2.MORPH_CLOSE, _disc(join_px / 2))
-        segs = hatch_paths((255 - body * 255).astype(np.uint8), spacing_px, 1, 0, min_run=1, angle=angle - 45.0)
+        segs = hatch_paths((255 - body * 255).astype(np.uint8), spacing_px, 1, 0, min_run=1, angle=angle - 45.0,
+                           join=False)
         # extend each row past its ends a little, as a hand does, then one long scribble per patch
         ext = []
         for sg in segs:
@@ -1482,7 +1532,8 @@ def build_paths(gray, width, height, mode="hatch", margin=0.0, pen=0.5, levels=4
     if mode in ("contour", "both"):
         paths += contour_paths(gray, levels, blur, simplify)
     if mode in ("hatch", "both"):
-        paths += hatch_paths(gray, spacing_mm / s, layers, blur, min_run=1.0 / s, angle=angle, interleave=interleave)
+        paths += hatch_paths(gray, spacing_mm / s, layers, blur, min_run=1.0 / s, angle=angle, interleave=interleave,
+                             join=not one_way)
         if interleave and mode == "hatch":
             in_order = True                      # rows stay apart in time: don't let the solver regroup them
     if mode == "halftone":
@@ -1529,7 +1580,10 @@ def build_paths(gray, width, height, mode="hatch", margin=0.0, pen=0.5, levels=4
     xf = dict(s=s, ox=ox, oy=oy, w_px=w_px, h_px=h_px)
     if "stroke_px" in measured:
         xf["stroke_mm"] = measured["stroke_px"] * s
-    return (mm if (keep_all or in_order) else order_paths(mm, reverse=not one_way)), xf
+    if not (keep_all or in_order):
+        # one stroke ending where the next begins (within a fraction of the line): don't lift between them
+        mm = join_touching(order_paths(mm, reverse=not one_way), min(0.1, pen * 0.25))
+    return mm, xf
 
 
 def program_ops(paths, speed, travel):
