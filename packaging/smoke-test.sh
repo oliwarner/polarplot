@@ -2,13 +2,15 @@
 # Install a built .deb on a clean Debian/Ubuntu (a container in CI) and check the hub starts and serves
 # its web app, and that the setup tool and its flashing tools run. As root: apt installs the package.
 #     packaging/smoke-test.sh dist/polarplot_0.1.0_amd64.deb
-set -eu
+set -eux
 DEB=$(realpath "$1")
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends "$DEB" curl ca-certificates >/dev/null
+apt-get install -y -qq --no-install-recommends "$DEB" curl ca-certificates
 
-polarplot version
+expected=$(dpkg-deb -f "$DEB" Version)
+test "$(polarplot version)" = "$expected"
+command -v ippeveprinter
 polarplot >/dev/null
 /opt/polarplot/venv/bin/python -m esptool version
 /opt/polarplot/venv/bin/python -m mpremote version
@@ -25,6 +27,8 @@ for i in $(seq 60); do
 done
 cat /tmp/hub.log
 [ -n "$ok" ] || { echo "the hub didn't answer on :8080" >&2; exit 1; }
+curl -fsS http://localhost:8080/openapi.json > /tmp/openapi.json
+/opt/polarplot/venv/bin/python -c 'import json, sys; assert json.load(open("/tmp/openapi.json"))["info"]["version"] == sys.argv[1]' "$expected"
 curl -fsS http://localhost:8080/ | grep -qi "<html" || { echo "no web app at /" >&2; exit 1; }
 test -f /home/plotuser/.local/share/polarplot/firmware/fw_key.py || { echo "no key in the user's data folder" >&2; exit 1; }
 test ! -e /opt/polarplot/firmware/fw_key.py || { echo "a key was written into /opt" >&2; exit 1; }

@@ -3,8 +3,8 @@ Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: Oli Warner <oli@thepcspy.com>
 Installed-Size: @SIZE@
-Depends: libc6 (>= 2.28)
-Recommends: cups-ipp-utils, poppler-utils, avahi-daemon, librsvg2-bin
+Depends: libc6 (>= 2.28), cups-ipp-utils
+Recommends: poppler-utils, avahi-daemon, librsvg2-bin
 Section: misc
 Priority: optional
 Homepage: https://github.com/oliwarner/polarplot

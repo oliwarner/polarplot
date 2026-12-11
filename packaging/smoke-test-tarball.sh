@@ -2,7 +2,7 @@
 # Install a built tarball on a clean, non-Debian Linux (Fedora, Arch... a container in CI) and check the
 # hub starts and serves its web app, both installed for one user and system-wide. As root.
 #     packaging/smoke-test-tarball.sh dist/polarplot-0.1.0-linux-x86_64.tar.gz
-set -eu
+set -eux
 TGZ=$(realpath "$1")
 # only what the test itself needs (curl, useradd, su): Polar Plot needs nothing from the system
 need=

@@ -7,6 +7,7 @@ import logging
 import re
 import tempfile
 import time
+import tomllib
 import uuid
 from collections import OrderedDict
 from contextlib import asynccontextmanager
@@ -279,7 +280,15 @@ async def lifespan(app):
     hub.pool.shutdown(cancel_futures=True)
 
 
-app = FastAPI(title="Polar Plot hub", lifespan=lifespan)
+# Packages carry the exact build version, including the suffix on CI snapshots.
+root = Path(__file__).resolve().parent.parent
+if (root / "VERSION").is_file():
+    version = (root / "VERSION").read_text().strip()
+else:
+    with (root / "pyproject.toml").open("rb") as project:
+        version = tomllib.load(project)["project"]["version"]
+
+app = FastAPI(title="Polar Plot hub", version=version, lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=2000)
 
 
