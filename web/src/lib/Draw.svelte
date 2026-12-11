@@ -4,6 +4,7 @@
   import { live, ui, act, setPreview, fmtTime } from "./live.svelte.js";
   import { api } from "./api.js";
   import DrawLayer from "./DrawLayer.svelte";
+  import PeakMap from "./PeakMap.svelte";
 
   let { paper, editJob = null, onSaved, onCancel } = $props();
 
@@ -135,6 +136,7 @@
       <button disabled={!d || !(ui.paper?.w > 0 && ui.paper?.h > 0)} onclick={addSwoosh}>Add swoosh</button>
     </div>
   </details>
+  <PeakMap paper={ui.paper} drawing={d} />
   <DrawLayer shapes={doc0?.shapes ?? []} bind:pen />
 </section>
 
