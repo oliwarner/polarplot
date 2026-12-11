@@ -1,4 +1,5 @@
 <script>
+  import { addGroup } from "./selection.js";
   import { peakMap } from "./peakmap.js";
   let { paper, drawing } = $props();
   let open = $state(false);
@@ -7,9 +8,7 @@
   let seed = $state(Math.random() * 100);
   const paths = $derived(open && paper ? peakMap(paper.w, paper.h, rows, height, detail, seed, randomness) : []);
   function add() {
-    drawing.shapes.push(...paths);
-    drawing.sel = null;
-    drawing.tool = "select";
+    addGroup(drawing, paths);
     open = false;
   }
 </script>

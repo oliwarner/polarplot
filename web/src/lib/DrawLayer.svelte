@@ -1,4 +1,5 @@
 <script>
+  import { select, nextGroup } from "./selection.js";
   // Shapes drawn on the board (lines, rectangles, ellipses, freehand, lettering): used for a blank-page
   // drawing (Draw.svelte) and for drawing on top of a picture (NewJob.svelte). While this is shown,
   // ui.draw is set and the board has the drawing toolbar (Board.svelte makes and moves the shapes);
@@ -45,7 +46,7 @@
   // ---- ui.draw: what the board edits
   $effect(() => {
     const start = untrack(() => $state.snapshot(shapes)); // once: the parent hands back what it's given
-    ui.draw = { tool: start.length ? "select" : "line", shapes: start, sel: null,
+    ui.draw = { tool: start.length ? "select" : "line", shapes: start, sel: null, selected: [],
       boxes: [], sent: [], hints: [], dragging: false, textSize: 6, font: "sans", editText: 0 };
     Object.assign(drawActions, { undo: undoIt, redo: redoIt, remove, duplicate }); // the board's toolbar
     return () => {
@@ -54,8 +55,8 @@
     };
   });
   const d = $derived(ui.draw);
-  const sel = $derived(d && d.sel != null ? d.shapes[d.sel] : null);
-  const hint = $derived(d && d.sel != null ? d.hints?.[d.sel] : null);
+  const sel = $derived(d?.selected.length === 1 ? d.shapes[d.sel] : null);
+  const hint = $derived(d?.selected.length === 1 ? d.hints?.[d.sel] : null);
 
   // ---- undo / redo: a snapshot whenever a change is finished (not at every step of a drag)
   let undo = [], redo = [], last = untrack(() => JSON.stringify(shapes)), restoring = false;
@@ -78,7 +79,7 @@
     to.push(last);
     restoring = true;
     d.shapes = JSON.parse(from.pop());
-    d.sel = null;
+    select(d, []);
   }
   const undoIt = () => step(undo, redo);
   const redoIt = () => step(redo, undo);
@@ -91,13 +92,30 @@
   }
   function remove() {
     if (d.sel == null) return;
-    d.shapes.splice(d.sel, 1);
-    d.sel = null;
+    for (const i of [...d.selected].reverse()) d.shapes.splice(i, 1);
+    select(d, []);
   }
   function duplicate() {
-    if (!sel) return;
-    d.shapes.push(shift($state.snapshot(sel), 5, 5));
-    d.sel = d.shapes.length - 1;
+    const groups = new Map();
+    const first = d.shapes.length;
+    for (const i of d.selected) {
+      const copy = shift($state.snapshot(d.shapes[i]), 5, 5);
+      if (copy.group) {
+        if (!groups.has(copy.group)) groups.set(copy.group, nextGroup(d));
+        copy.group = groups.get(copy.group);
+      }
+      d.shapes.push(copy);
+    }
+    select(d, d.selected.map((_, k) => first + k));
+  }
+  function group() {
+    const id = nextGroup(d);
+    for (const i of d.selected) d.shapes[i].group = id;
+  }
+  function ungroup() {
+    for (const i of d.selected) delete d.shapes[i].group;
+    select(d, []);
+
   }
   function onKey(e) {
     if (!d || e.target.closest?.("input, textarea, select")) return;
@@ -106,11 +124,11 @@
     else if (mod && e.key.toLowerCase() === "y") (e.preventDefault(), redoIt());
     else if (mod && e.key.toLowerCase() === "d") (e.preventDefault(), duplicate());
     else if (e.key === "Delete" || e.key === "Backspace") (e.preventDefault(), remove());
-    else if (e.key === "Escape") (d.sel = null), (d.tool = "select");
-    else if (e.key.startsWith("Arrow") && sel) {
+    else if (e.key === "Escape") select(d, []), (d.tool = "select");
+    else if (e.key.startsWith("Arrow") && d.selected.length) {
       e.preventDefault();
       const k = e.shiftKey ? 5 : 0.5;
-      shift(sel, e.key === "ArrowLeft" ? -k : e.key === "ArrowRight" ? k : 0, e.key === "ArrowUp" ? -k : e.key === "ArrowDown" ? k : 0);
+      for (const i of d.selected) shift(d.shapes[i], e.key === "ArrowLeft" ? -k : e.key === "ArrowRight" ? k : 0, e.key === "ArrowUp" ? -k : e.key === "ArrowDown" ? k : 0);
     } else if (!mod && !e.altKey) {
       const t = { v: "select", l: "line", r: "rect", e: "ellipse", f: "path", t: "text" }[e.key.toLowerCase()];
       if (t) d.tool = t;
@@ -176,6 +194,13 @@
 <svelte:window onkeydown={onKey} />
 
 {#if d}
+  {#if d.selected.length > 1}
+    <div class="row wrap">
+      <strong>{d.selected.length} shapes selected</strong>
+      <button disabled={d.shapes[d.sel].group && d.selected.every(i => d.shapes[i].group === d.shapes[d.sel].group)} onclick={group}>Group</button>
+      <button disabled={!d.selected.some(i => d.shapes[i].group)} onclick={ungroup}>Ungroup</button>
+    </div>
+  {/if}
   {#if sel}
     <div class="selbox">
       <strong class="small">{{ line: "Line", rect: "Rectangle", ellipse: "Ellipse", path: "Freehand line", text: "Lettering" }[sel.type]}</strong>

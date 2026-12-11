@@ -1,4 +1,5 @@
 <script>
+  import { addGroup } from "./selection.js";
   // A drawing made on a blank page (hub/drawing.py): the paper, the shapes (DrawLayer: made and moved
   // on the board), and saving it as a job.
   import { live, ui, act, setPreview, fmtTime } from "./live.svelte.js";
@@ -46,9 +47,7 @@
       points.push([...points[0]]);
       paths.push({ type: "path", points });
     }
-    d.shapes.push(...paths);
-    d.sel = null;
-    d.tool = "select";
+    addGroup(d, paths);
   }
 
   // ---- regenerate on the hub whenever the drawing or pen changes (quickly: drawings are small)

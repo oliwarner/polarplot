@@ -1,4 +1,5 @@
 <script>
+  import { select } from "./selection.js";
   // The whole board, drawn in board millimetres: safe area, ruler, motors, paper, the drawing
   // (ghost + what's been drawn up to ui.t) and the live pen. Cached in layers so scrubbing and
   // live progress stay cheap even for big drawings.
@@ -258,37 +259,22 @@
   // the selected shape (and one being drawn or moved, before the hub has redrawn it): its outline,
   // and a dashed box around it
   function drawOverlay(ctx) {
-    const d = ui.draw, i = d.sel;
-    if (i == null || !d.shapes[i]) return;
-    const sh = d.shapes[i];
-    const ox = origin.x, oy = origin.y;
+    const d = ui.draw;
     ctx.save();
     ctx.strokeStyle = "#3daee9";
     ctx.lineWidth = 1.5;
-    ctx.lineJoin = ctx.lineCap = "round";
     ctx.beginPath();
-    for (const pts of outline(sh)) polyline(ctx, pts, ox, oy);
+    let bounds;
+    for (const i of d.selected) {
+      for (const pts of outline(d.shapes[i])) polyline(ctx, pts, origin.x, origin.y);
+      const b = shapeBounds(i);
+      if (b) bounds = bounds ? [Math.min(bounds[0], b[0]), Math.min(bounds[1], b[1]),
+        Math.max(bounds[2], b[2]), Math.max(bounds[3], b[3])] : b;
+    }
     ctx.stroke();
-    let b = sh.type === "text" ? boxOf(i) : null;
-    if (!b) {
-      const all = outline(sh).flat();
-      if (all.length) {
-        const xs = all.filter((_, k) => k % 2 === 0), ys = all.filter((_, k) => k % 2 === 1);
-        b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-      }
-    }
-    if (b) {
-      ctx.setLineDash([4, 3]);
-      ctx.lineWidth = 1;
-      ctx.strokeRect(X(b[0] + ox) - 4, Y(b[1] + oy) - 4, (b[2] - b[0]) * xf.s + 8, (b[3] - b[1]) * xf.s + 8);
-      ctx.setLineDash([]);
-    }
-    if (sh.type === "text") {
-      // where the text starts: its first line's baseline
-      ctx.fillStyle = "#3daee9";
-      ctx.beginPath();
-      ctx.arc(X(sh.x + ox), Y(sh.y + oy), 3, 0, 7);
-      ctx.fill();
+    ctx.setLineDash([4, 3]);
+    for (const b of [bounds, marquee]) {
+      if (b) ctx.strokeRect(X(origin.x + b[0]), Y(origin.y + b[1]), (b[2]-b[0])*xf.s, (b[3]-b[1])*xf.s);
     }
     ctx.restore();
   }
@@ -404,7 +390,7 @@
 
   $effect(() => {
     // touch everything render() depends on, then draw once per animation frame
-    void [W, H, view, xf, settle, paper, board, live.motors, ui.previewKey, ui.offset.x, ui.offset.y, ui.t, ui.showTravel,
+    void [W, H, view, xf, marquee, settle, paper, board, live.motors, ui.previewKey, ui.offset.x, ui.offset.y, ui.t, ui.showTravel,
       ui.draggable, live.plotter?.pen?.[0], live.plotter?.pen?.[1], live.plotter?.pen_down, live.connected, live.spool.phase,
       ui.draw ? JSON.stringify(ui.draw) : "", JSON.stringify(ui.areaPick ?? null), JSON.stringify(ui.areaShow ?? null),
       live.plotter?.cradle?.[0], live.plotter?.cradle?.[1], live.settings?.target?.x, live.settings?.target?.y, soloRange];
@@ -459,6 +445,21 @@
     const dy = (sh.y ?? sh.y1 ?? sh.cy ?? 0) - (was.y ?? was.y1 ?? was.cy ?? 0);
     return [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
   }
+  let marquee = $state(null);
+  function shapeBounds(i) {
+    const sh = ui.draw.shapes[i];
+    if (sh.type === "text") return boxOf(i);
+    let b = null;
+    for (const pts of outline(sh)) for (let k = 0; k < pts.length; k += 2) {
+      const x = pts[k], y = pts[k+1];
+      if (!b) b = [x,y,x,y];
+      else {
+        b[0] = Math.min(b[0],x); b[1] = Math.min(b[1],y);
+        b[2] = Math.max(b[2],x); b[3] = Math.max(b[3],y);
+      }
+    }
+    return b;
+  }
   function hitShape(x, y) {
     const d = ui.draw, tol = Math.max(1.5, 10 / xf.s);
     for (let i = d.shapes.length - 1; i >= 0; i--) {
@@ -487,12 +488,16 @@
     const x = snapMM(pt[0] - origin.x), y = snapMM(pt[1] - origin.y);
     if (d.tool === "select") {
       const i = hitShape(pt[0] - origin.x, pt[1] - origin.y);
-      d.sel = i;
       if (i != null) {
-        dd = { kind: "move", x, y, orig: $state.snapshot(d.shapes[i]) };
+        if (!d.selected.includes(i)) select(d, e.shiftKey ? [...d.selected, i] : [i]);
+        dd = { kind: "move", x, y, originals: d.selected.map(i => [i, $state.snapshot(d.shapes[i])]) };
         d.dragging = true;
-        canvas.setPointerCapture(e.pointerId);
+      } else {
+        const keep = e.shiftKey ? [...d.selected] : [];
+        select(d, keep);
+        dd = { kind: "box", x, y, keep };
       }
+      canvas.setPointerCapture(e.pointerId);
       return;
     }
     let sh;
@@ -503,24 +508,33 @@
     else if (d.tool === "text") {
       e.preventDefault(); // keep the focus for the text box the panel opens
       d.shapes.push({ type: "text", x, y, text: "Text", size: d.textSize ?? 6, font: d.font ?? "sans", align: "left" });
-      d.sel = d.shapes.length - 1;
+      select(d, [d.shapes.length - 1]);
       d.tool = "select";
       d.editText = (d.editText ?? 0) + 1; // the panel puts the cursor in its text box
       return;
     } else return;
     d.shapes.push(sh);
-    d.sel = d.shapes.length - 1;
+    select(d, [d.shapes.length - 1]);
     dd = { kind: "create", ax: x, ay: y };
     d.dragging = true;
     canvas.setPointerCapture(e.pointerId);
   }
   function drawMove(e, pt) {
     const d = ui.draw;
-    if (!dd || d.sel == null) return;
+    if (!dd) return;
     const rx = pt[0] - origin.x, ry = pt[1] - origin.y;
     let x = snapMM(rx), y = snapMM(ry);
+    if (dd.kind === "box") {
+      marquee = [Math.min(dd.x,x), Math.min(dd.y,y), Math.max(dd.x,x), Math.max(dd.y,y)];
+      const hits = d.shapes.flatMap((_, i) => {
+        const b = shapeBounds(i);
+        return b && b[0]>=marquee[0] && b[1]>=marquee[1] && b[2]<=marquee[2] && b[3]<=marquee[3] ? [i] : [];
+      });
+      select(d, [...dd.keep, ...hits]);
+      return;
+    }
     if (dd.kind === "move") {
-      d.shapes[d.sel] = moved(dd.orig, x - dd.x, y - dd.y);
+      for (const [i, original] of dd.originals) d.shapes[i] = moved(original, x - dd.x, y - dd.y);
       return;
     }
     const sh = d.shapes[d.sel];
@@ -555,9 +569,10 @@
         : sh.type === "ellipse" ? Math.max(sh.rx, sh.ry) : sh.points.length > 1 ? 1 : 0;
       if (size < 0.5) {
         d.shapes.splice(d.sel, 1); // a click, not a drag: nothing drawn
-        d.sel = null;
+        select(d, []);
       }
     }
+    marquee = null;
     dd = null;
     d.dragging = false;
   }
@@ -630,10 +645,11 @@
     if (ui.draw && dd) {
       if (dd.kind === "create" && ui.draw.sel != null) {
         ui.draw.shapes.splice(ui.draw.sel, 1); // the first finger had started a shape: not meant
-        ui.draw.sel = null;
+        select(ui.draw, []);
       } else if (dd.kind === "move" && ui.draw.sel != null) {
-        ui.draw.shapes[ui.draw.sel] = dd.orig; // or moved one: put it back
+        for (const [i, original] of dd.originals) ui.draw.shapes[i] = original; // or moved one: put it back
       }
+      marquee = null;
       dd = null;
       ui.draw.dragging = false;
     }
@@ -821,7 +837,7 @@
     {/each}
   </div>
   {#if live.spool.phase === "idle"}
-    <div class="hint">{#if ui.draw}{ui.draw.tool === "select" ? "click a shape to select it, drag to move it" : ui.draw.tool === "text" ? "click where the text starts" : "drag to draw · Shift: 45°, square, circle"} · {/if}right-click or long-press: set the pen position / move here{ui.draggable ? " · drag the drawing to place it" : ""}</div>
+    <div class="hint">{#if ui.draw}{ui.draw.tool === "select" ? "drag empty space to select shapes · Shift adds to selection · drag a shape to move" : ui.draw.tool === "text" ? "click where the text starts" : "drag to draw · Shift: 45°, square, circle"} · {/if}right-click or long-press: set the pen position / move here{ui.draggable ? " · drag the drawing to place it" : ""}</div>
   {/if}
   {#if menu}
     <div class="menu" style="left:{menu.px}px;top:{menu.py}px" role="menu">
