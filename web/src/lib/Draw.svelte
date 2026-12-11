@@ -25,6 +25,31 @@
   });
   const d = $derived(ui.draw);
 
+  let trails = $state(12);
+  let twist = $state("gentle");
+  function addSwoosh() {
+    const phase = Math.random() * 2 * Math.PI;
+    const tilt = Math.random() * 2 * Math.PI;
+    const loops = twist === "gentle" ? 2 : 3;
+    const { w, h } = ui.paper;
+    const paths = [];
+    for (let i = 0; i < trails; i++) {
+      const drift = i / (trails - 1) - 0.5;
+      const points = [];
+      for (let j = 0; j < 180; j++) {
+        const t = j * Math.PI / 90;
+        const x = 0.31 * Math.sin(t + drift) + 0.14 * Math.sin(loops * t + phase);
+        const y = 0.30 * Math.sin(loops * t + tilt + drift) + 0.15 * Math.cos(t - drift);
+        points.push([+(w * (0.5 + x)).toFixed(2), +(h * (0.5 + y)).toFixed(2)]);
+      }
+      points.push([...points[0]]);
+      paths.push({ type: "path", points });
+    }
+    d.shapes.push(...paths);
+    d.sel = null;
+    d.tool = "select";
+  }
+
   // ---- regenerate on the hub whenever the drawing or pen changes (quickly: drawings are small)
   let timer, seq = 0;
   $effect(() => {
@@ -102,6 +127,14 @@
 
 <section>
   <h3>Drawing</h3>
+  <details>
+    <summary>Swoosh generator</summary>
+    <div class="row wrap">
+      <label>Lines <select bind:value={trails}>{#each [6, 12, 24] as n}<option value={n}>{n}</option>{/each}</select></label>
+      <label>Twist <select bind:value={twist}><option value="gentle">Gentle</option><option value="tight">Tight</option></select></label>
+      <button disabled={!d || !(ui.paper?.w > 0 && ui.paper?.h > 0)} onclick={addSwoosh}>Add swoosh</button>
+    </div>
+  </details>
   <DrawLayer shapes={doc0?.shapes ?? []} bind:pen />
 </section>
 
