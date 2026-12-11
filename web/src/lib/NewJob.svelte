@@ -616,6 +616,14 @@
     p.inks = [...p.inks, newInk("all", ink)];
     cur = p.inks.length - 1;
   }
+  // a copy of this pen, everything included, drawn just after it (pick colours, duplicate, invert: two inks)
+  function duplicateInk() {
+    const copy = $state.snapshot(ink);
+    if (copy.name?.trim()) copy.name = `${copy.name.trim()} (copy)`;
+    p.inks = [...p.inks.slice(0, cur + 1), copy, ...p.inks.slice(cur + 1)];
+    cur += 1;
+    syncColours();
+  }
   // drawing order: move a pen to another place in the list (tabs are in drawing order)
   function moveInkTo(from, to) {
     if (from === to || from < 0 || to < 0 || from >= p.inks.length || to >= p.inks.length) return;
@@ -660,8 +668,6 @@
     syncColours();
   }
   const hasPicks = $derived(p.inks?.some((i) => i.source === "pick" && !i.invert && i.picks?.length));
-  // other pens that pick colours: what an inverted pen leaves out
-  const otherPicks = $derived(p.inks?.some((i) => i !== ink && i.source === "pick" && !i.invert && i.picks?.length));
   // colours picked by hand: from the picture's main colours, or by clicking on the picture
   function togglePick(hex) {
     hex = hex.toLowerCase();
@@ -1141,6 +1147,7 @@
             <input class="grow" placeholder={`${inkTitle(ink, cur)}: name it (e.g. red marker)`} bind:value={ink.name} />
             <button class="order" title="draw this pen earlier (or drag its tab)" disabled={cur === 0} onclick={() => moveInk(-1)}>← earlier</button>
             <button class="order" title="draw this pen later (or drag its tab)" disabled={cur === p.inks.length - 1} onclick={() => moveInk(1)}>later →</button>
+            <button class="order" title="add a copy of this pen, with all its settings, drawn just after it" disabled={typeof ink.source === "number" && colourPens >= MAX_COLOURS} onclick={duplicateInk}>⧉ duplicate</button>
             <button class="icon" title="remove this pen" disabled={p.inks.length < 2} onclick={removeInk}>✕</button>
           </div>
 
@@ -1199,9 +1206,9 @@
             <div class="pick">
               <div class="row invert">
                 <button class:on={ink.invert} aria-pressed={!!ink.invert}
-                  title="draw everything that isn't picked: by this pen or any other"
+                  title="draw the picture's other colours: the ones these picks don't take (never the paper)"
                   onclick={() => (ink.invert = !ink.invert)}>⇄ {ink.invert ? "Inverted" : "Invert selection"}</button>
-                {#if ink.invert}<span class="muted small">{ink.picks.length ? "everything except these colours" : ""}{ink.picks.length && otherPicks ? " and " : ""}{otherPicks ? "everything except what other pens pick" : ""}{!ink.picks.length && !otherPicks ? "everything: pick colours to leave out" : ""}</span>{/if}
+                {#if ink.invert}<span class="muted small">{ink.picks.length ? "every colour but these" : "every colour: pick some to leave out"}</span>{/if}
               </div>
               <div class="chosen">
                 {#each ink.picks as h (h)}
@@ -1212,7 +1219,7 @@
                       → <span class="sw" style="background:{n}"></span>{n}</button>
                   {/if}
                 {:else}
-                  <span class="muted small">{ink.invert ? (otherPicks ? "Nothing of its own left out: click the picture, or a colour below, to leave out more." : "Nothing left out yet: click the picture, or a colour below.") : "Nothing picked yet: click the picture, or a colour below."}</span>
+                  <span class="muted small">{ink.invert ? "Nothing left out yet: click the picture, or a colour below." : "Nothing picked yet: click the picture, or a colour below."}</span>
                 {/each}
               </div>
               {#if pdfFills.length}
@@ -1254,7 +1261,7 @@
                 </div>
               {/if}
               {#if ink.invert}
-                <p class="muted small">Inverted: this pen fills in solidly wherever nothing is picked, bare paper included{p.cutout ? " (so all round the cut-out subject)" : ""}.
+                <p class="muted small">Inverted: this pen fills in solidly wherever the picture has a colour these picks don't take. Paper (white) is left bare.
                   Pens that draw the whole picture still draw there.</p>
               {:else}
                 <p class="muted small">{onlyFills ? `Exactly the ${docKind}'s areas in these colours.` : ink.exact ? "Only these colours, near enough." : "Each picked colour takes in its lighter tints too."}
