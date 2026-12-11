@@ -489,7 +489,7 @@ def paint(strokes, contours, mode, line_w, weight=0.0, spacing=None, angle=45.0,
         gap_mm = max(gap_mm, line_w + rules["gap"])
     gray = (255 - inner * 255).astype(np.uint8)
     segs = ig.hatch_paths(gray, max(1.0, gap_mm * res), 1, 0, min_run=1, angle=angle - 45.0,
-                          interleave=bool(rules.get("interleave")))
+                          interleave=bool(rules.get("interleave")), join=False)
     # rows join up into back-and-forth strokes, unless the pen goes one way only (or rows are interleaved)
     rows = segs if rules.get("one_way") or rules.get("interleave") else _join_rows(segs, inner, 2.5 * gap_mm * res)
     for p in rows:

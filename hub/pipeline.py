@@ -662,7 +662,7 @@ def cached_paths(gray, **kw):
     if kw.get("mode") != "radial":
         kw = dict(kw, center_mm=None)                # only radial uses it; it moves with the paper
     h = hashlib.blake2b(digest_size=20)
-    h.update(repr((gray.shape, str(gray.dtype), sorted(kw.items()))).encode())
+    h.update(repr((ig.PATHS_VERSION, gray.shape, str(gray.dtype), sorted(kw.items()))).encode())
     h.update(np.ascontiguousarray(gray).tobytes())
     f = PATH_CACHE / (h.hexdigest() + ".pkl")
     try:
